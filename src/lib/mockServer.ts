@@ -446,47 +446,32 @@ function handle(method: string, path: string, body: unknown): { status: number; 
 
 /* ------------------------------ fetch bridge ------------------------------ */
 
-let installed = false;
-
-export function installMockApi() {
-  if (installed || typeof window === "undefined") return;
-  installed = true;
-  const realFetch = window.fetch.bind(window);
-  window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
-    const raw = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-    let path = raw;
+/** Answers one intercepted `/api/...` request (installed lazily by ./mockApi so zod stays out of the first-paint bundle). */
+export async function mockFetch(input: RequestInfo | URL, init: RequestInit | undefined, path: string): Promise<Response> {
+  const method = (init?.method ?? (typeof input !== "string" && !(input instanceof URL) ? input.method : "GET")).toUpperCase();
+  let body: unknown = undefined;
+  if (init?.body && typeof init.body === "string") {
     try {
-      path = new URL(raw, window.location.href).pathname;
-      if (!raw.startsWith("/api/") && !path.includes("/api/")) return realFetch(input, init);
-      path = path.slice(path.indexOf("/api/"));
+      body = JSON.parse(init.body);
     } catch {
-      return realFetch(input, init);
+      body = undefined;
     }
-    const method = (init?.method ?? (typeof input !== "string" && !(input instanceof URL) ? input.method : "GET")).toUpperCase();
-    let body: unknown = undefined;
-    if (init?.body && typeof init.body === "string") {
-      try {
-        body = JSON.parse(init.body);
-      } catch {
-        body = undefined;
-      }
+  }
+  let res: { status: number; body: Json };
+  try {
+    res = handle(method, path, body);
+  } catch (e) {
+    if (e instanceof ApiError) res = { status: e.status, body: { error: e.message, code: e.code } };
+    else if (e instanceof ZodError) {
+      const fields = zodFields(e);
+      res = { status: 400, body: { error: Object.values(fields)[0] ?? "Invalid input", code: "validation", fields } };
+    } else {
+      console.error(e);
+      res = { status: 500, body: { error: "Something went wrong. Please try again.", code: "server" } };
     }
-    let res: { status: number; body: Json };
-    try {
-      res = handle(method, path, body);
-    } catch (e) {
-      if (e instanceof ApiError) res = { status: e.status, body: { error: e.message, code: e.code } };
-      else if (e instanceof ZodError) {
-        const fields = zodFields(e);
-        res = { status: 400, body: { error: Object.values(fields)[0] ?? "Invalid input", code: "validation", fields } };
-      } else {
-        console.error(e);
-        res = { status: 500, body: { error: "Something went wrong. Please try again.", code: "server" } };
-      }
-    }
-    return new Response(JSON.stringify(res.body), {
-      status: res.status,
-      headers: { "Content-Type": "application/json", "Cache-Control": "no-store" },
-    });
-  };
+  }
+  return new Response(JSON.stringify(res.body), {
+    status: res.status,
+    headers: { "Content-Type": "application/json", "Cache-Control": "no-store" },
+  });
 }

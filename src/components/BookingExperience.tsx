@@ -11,9 +11,12 @@ import { Loader } from "./Loader";
 import { Legend, SeatMap2D } from "./SeatMap2D";
 import { ViewMenu } from "./ViewMenu";
 import type { PresetName, ViewName } from "./three/CameraRig";
-import { MODES, type SceneryMode } from "./three/scenery";
+import { MODES } from "./three/scenery";
 
 const BusCanvas = dynamic(() => import("./three/BusCanvas"), { ssr: false });
+
+// The journey is always the green countryside now (the journey-category picker was removed).
+const SCENERY = "countryside" as const;
 
 // Outside the bus (full-bus overview) camera angles — all reachable from the single "Camera View" menu.
 const PRESETS: { id: PresetName; label: string; icon: string }[] = [
@@ -52,7 +55,6 @@ export function BookingExperience() {
   const [view, setView] = useState<{ name: ViewName; n: number }>({ name: "front", n: 0 });
   const [preset, setPreset] = useState<{ name: PresetName; n: number }>({ name: "default", n: 0 });
   const [ghost, setGhost] = useState(true);
-  const [scenery, setScenery] = useState<SceneryMode>("countryside");
   const [muted, setMuted] = useState(false);
   const [toast, setToast] = useState<{ msg: string; tone: "info" | "error" } | null>(null);
   const [booking, setBooking] = useState(false);
@@ -102,6 +104,26 @@ export function BookingExperience() {
     }
   }, [status, selected, layout, flash]);
 
+  // Seats the passenger can actually experience / book, in physical order (row by row, left to right).
+  const navSeats = useMemo(() => layout.seats.filter((s) => !status[s.label]), [layout, status]);
+  const navIndex = useMemo(() => navSeats.findIndex((s) => s.label === selected), [navSeats, selected]);
+  const selectedRef = useRef(selected);
+  const navSeatsRef = useRef(navSeats);
+  useEffect(() => {
+    selectedRef.current = selected;
+    navSeatsRef.current = navSeats;
+  });
+  /** dir 1 = next seat, -1 = previous seat. Returns false at the first / last seat. */
+  const navigate = useCallback((dir: 1 | -1) => {
+    const list = navSeatsRef.current;
+    const i = list.findIndex((s) => s.label === selectedRef.current);
+    const next = i < 0 ? undefined : list[i + dir];
+    if (!next) return false;
+    selectedRef.current = next.label;
+    setSelected(next.label);
+    return true;
+  }, []);
+
   const onPick = useCallback(
     (label: string) => {
       const st = status[label];
@@ -120,22 +142,29 @@ export function BookingExperience() {
     // The bus is already moving on its own; entering a seat (a user gesture) just adds the ambient journey sound.
     audio.current?.start();
     audio.current?.setMuted(muted);
-    audio.current?.setIntensity(MODES[scenery].speed / 26);
+    audio.current?.setIntensity(MODES[SCENERY].speed / 26);
     audio.current?.setPlaying(true);
   };
   const exitSeat = () => {
     setMode("overview");
     audio.current?.setPlaying(false);
   };
-  const changeScenery = (s: SceneryMode) => {
-    setScenery(s);
-    audio.current?.setIntensity(MODES[s].speed / 26);
-  };
   const toggleMute = () => {
     const m = !muted;
     setMuted(m);
     audio.current?.setMuted(m);
   };
+
+  const inSeatMode = mode === "seat" && !!seat;
+  useEffect(() => {
+    if (!inSeatMode || booking) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "ArrowRight") navigate(1);
+      else if (e.key === "ArrowLeft") navigate(-1);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [inSeatMode, booking, navigate]);
 
   const total = data?.stats.total ?? 0;
   const free = data?.stats.available ?? 0;
@@ -156,9 +185,10 @@ export function BookingExperience() {
             view={view}
             preset={preset}
             playing
-            scenery={scenery}
+            scenery={SCENERY}
             ghost={ghost}
             onPick={onPick}
+            onNavigate={navigate}
             onReady={() => setReady(true)}
             onLost={() => {
               setWebgl(false);
@@ -304,8 +334,23 @@ export function BookingExperience() {
               <div className="flex items-center justify-between gap-3">
                 <div className="min-w-0">
                   <p className="truncate text-[11px] font-semibold uppercase tracking-[0.2em] text-slate-400">Seat {seat.label} · {seat.short}</p>
-                  <p className="text-xs text-slate-500">Drag to look around · pinch to zoom</p>
+                  <p className="text-xs text-slate-500">Swipe ← → to change seat · drag up/down to tilt · pinch to zoom</p>
                 </div>
+              </div>
+
+              <div className="flex items-center gap-2" role="group" aria-label="Change seat">
+                <button className="btn btn-ghost btn-sm min-w-24" onClick={() => navigate(-1)} disabled={navIndex <= 0} aria-label="Previous seat">
+                  ‹ Prev
+                </button>
+                <p className="min-w-0 flex-1 text-center text-xs font-semibold text-slate-300">
+                  <span className="font-display text-lg text-white">{seat.label}</span>
+                  <span className="ml-2 text-slate-400">
+                    {navIndex + 1} / {navSeats.length}
+                  </span>
+                </p>
+                <button className="btn btn-ghost btn-sm min-w-24" onClick={() => navigate(1)} disabled={navIndex < 0 || navIndex >= navSeats.length - 1} aria-label="Next seat">
+                  Next ›
+                </button>
               </div>
 
               <ViewMenu options={VIEWS} active={view.name} onSelect={(id) => setView((c) => ({ name: id, n: c.n + 1 }))} placement="up" />
@@ -313,14 +358,6 @@ export function BookingExperience() {
               <button className="btn btn-gold w-full py-3.5" onClick={() => setBooking(true)}>
                 Book Seat
               </button>
-
-              <div className="no-scrollbar -mx-1 flex gap-2 overflow-x-auto px-1">
-                {(Object.keys(MODES) as SceneryMode[]).map((k) => (
-                  <button key={k} className="chip" data-active={scenery === k} onClick={() => changeScenery(k)}>
-                    {MODES[k].label}
-                  </button>
-                ))}
-              </div>
             </div>
           )}
         </div>

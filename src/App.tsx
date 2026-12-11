@@ -1,9 +1,12 @@
-import { useEffect } from "react";
-import { AdminClient } from "@/components/AdminClient";
-import { BookingExperience } from "@/components/BookingExperience";
+import { lazy, Suspense, useEffect } from "react";
 import { LandingClient } from "@/components/LandingClient";
-import { TicketView } from "@/components/TicketView";
 import { usePath, useScrollTopOnRoute } from "@/lib/nav";
+import { Loader } from "@/components/Loader";
+
+// Route-level code splitting: the landing page no longer downloads the booking UI, ticket view or admin panel.
+const BookingExperience = lazy(() => import("@/components/BookingExperience").then((m) => ({ default: m.BookingExperience })));
+const TicketView = lazy(() => import("@/components/TicketView").then((m) => ({ default: m.TicketView })));
+const AdminClient = lazy(() => import("@/components/AdminClient").then((m) => ({ default: m.AdminClient })));
 
 const TITLES: Record<string, string> = {
   home: "KUAKATA TOUR 2026 — Accounting Department Bus Seat Booking",
@@ -11,6 +14,14 @@ const TITLES: Record<string, string> = {
   ticket: "Your ticket — KUAKATA TOUR 2026",
   admin: "Admin — KUAKATA TOUR 2026",
 };
+
+function RouteFallback({ label }: { label?: string }) {
+  return (
+    <div className="relative h-dvh w-full bg-ink">
+      <Loader label={label} />
+    </div>
+  );
+}
 
 export default function App() {
   const path = usePath();
@@ -21,19 +32,27 @@ export default function App() {
   let key = "home";
   if (parts[0] === "book") {
     key = "book";
-    page = <BookingExperience />;
+    page = (
+      <Suspense fallback={<RouteFallback label="Loading the coach…" />}>
+        <BookingExperience />
+      </Suspense>
+    );
   } else if (parts[0] === "ticket" && parts[1]) {
     key = "ticket";
     page = (
       <main className="min-h-dvh bg-gradient-to-b from-ink-2 to-ink px-4 py-10 sm:py-16">
-        <TicketView reference={decodeURIComponent(parts[1]).toUpperCase()} />
+        <Suspense fallback={<p className="pulse-soft text-center text-sm text-slate-400">Loading your ticket…</p>}>
+          <TicketView reference={decodeURIComponent(parts[1]).toUpperCase()} />
+        </Suspense>
       </main>
     );
   } else if (parts[0] === "admin") {
     key = "admin";
     page = (
       <main className="min-h-dvh bg-gradient-to-b from-ink-2 to-ink">
-        <AdminClient />
+        <Suspense fallback={<p className="pulse-soft p-10 text-center text-sm text-slate-400">Loading…</p>}>
+          <AdminClient />
+        </Suspense>
       </main>
     );
   } else {

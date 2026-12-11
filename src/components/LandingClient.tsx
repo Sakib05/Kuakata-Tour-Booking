@@ -12,6 +12,15 @@ const NO_BOOKED: string[] = [];
 const NO_GENDERS: Record<string, Gender> = {};
 const HeroCanvas = dynamic(() => import("./three/HeroCanvas"), { ssr: false });
 
+/** Warm the booking route + 3D chunk (shared three.js code is already cached by the hero) before the user taps. */
+let prefetched = false;
+function prefetchBooking() {
+  if (prefetched) return;
+  prefetched = true;
+  void import("./BookingExperience");
+  void import("./three/BusCanvas");
+}
+
 function FallbackBus() {
   return (
     <div className="absolute inset-0 grid place-items-center opacity-90">
@@ -30,7 +39,7 @@ function FallbackBus() {
 }
 
 export function LandingClient({ initial }: { initial: SeatsPayload | null }) {
-  const { data } = useSeats(initial);
+  const { data } = useSeats(initial, 15000);
   const router = useRouter();
   const [ready, setReady] = useState(false);
   const [gone, setGone] = useState(false);
@@ -44,11 +53,15 @@ export function LandingClient({ initial }: { initial: SeatsPayload | null }) {
   useEffect(() => {
     if (!ready) return;
     const id = setTimeout(() => setGone(true), 800);
-    return () => clearTimeout(id);
+    // Once the hero is on screen and the browser is idle, quietly fetch the booking experience.
+    const w = window as Window & { requestIdleCallback?: (cb: () => void, o?: { timeout: number }) => number };
+    const idle = w.requestIdleCallback ? w.requestIdleCallback(prefetchBooking, { timeout: 4000 }) : window.setTimeout(prefetchBooking, 2500);
+    return () => {
+      clearTimeout(id);
+      if (!w.requestIdleCallback) clearTimeout(idle);
+    };
   }, [ready]);
 
-  const stats = data?.stats;
-  const pct = stats && stats.total > 0 ? Math.round((stats.booked / stats.total) * 100) : 0;
   const config = data?.config ?? DEFAULT_CONFIG;
 
   return (
@@ -59,7 +72,7 @@ export function LandingClient({ initial }: { initial: SeatsPayload | null }) {
           {webgl ? (
             <>
               <HeroCanvas config={config} booked={data?.bookedSeats ?? NO_BOOKED} genders={data?.genders ?? NO_GENDERS} onReady={() => setReady(true)} />
-              {!gone && <Loader fading={ready} label="Warming up the engine…" />}
+              {!gone && <Loader fading={ready} label={ready ? "Ready" : "Warming up the engine…"} />}
             </>
           ) : (
             <FallbackBus />
@@ -75,7 +88,7 @@ export function LandingClient({ initial }: { initial: SeatsPayload | null }) {
               <p className="text-[10px] uppercase tracking-[0.28em] text-slate-300">Accounting Department</p>
             </div>
           </div>
-          <Link href="/book" className="book-cta pointer-events-auto" aria-label="Book your seat">
+          <Link href="/book" className="book-cta pointer-events-auto" aria-label="Book your seat" onPointerEnter={prefetchBooking} onTouchStart={prefetchBooking} onFocus={prefetchBooking}>
             <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
               <path d="M5 11V6a3 3 0 0 1 3-3h4a3 3 0 0 1 3 3v5" />
               <path d="M3 11h14a2 2 0 0 1 2 2v3H5a2 2 0 0 1-2-2v-3Z" />
@@ -100,36 +113,12 @@ export function LandingClient({ initial }: { initial: SeatsPayload | null }) {
               Bangladeshi countryside rolls by — then reserve it in seconds.
             </p>
             <div className="pointer-events-auto mt-7 flex flex-wrap items-center gap-3">
-              <Link href="/book" className="btn btn-gold px-7 py-4 text-base">
+              <Link href="/book" className="btn btn-gold px-7 py-4 text-base" onPointerEnter={prefetchBooking} onTouchStart={prefetchBooking} onFocus={prefetchBooking}>
                 Explore Bus &amp; Book Seat
                 <svg viewBox="0 0 20 20" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
                   <path d="M4 10h12M11 5l5 5-5 5" />
                 </svg>
               </Link>
-            </div>
-
-            <div className="pointer-events-auto mt-8 grid max-w-md grid-cols-3 gap-2.5">
-              {[
-                ["Total seats", stats?.total, "text-white"],
-                ["Booked", stats?.booked, "text-[#ff8a8a]"],
-                ["Available", stats?.available, "text-[#5fd99a]"],
-              ].map(([label, v, cls]) => (
-                <div key={String(label)} className="glass rounded-2xl px-4 py-3">
-                  <p className={`font-display text-3xl leading-none ${cls}`}>{v ?? "–"}</p>
-                  <p className="mt-1.5 text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-400">{label as string}</p>
-                </div>
-              ))}
-              <div className="glass col-span-3 rounded-2xl px-4 py-3">
-                <div className="mb-2 flex items-center justify-between text-[11px] text-slate-300">
-                  <span className="inline-flex items-center gap-1.5">
-                    <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" /> Live seat status
-                  </span>
-                  <span>{pct}% reserved</span>
-                </div>
-                <div className="h-1.5 overflow-hidden rounded-full bg-white/10">
-                  <div className="h-full rounded-full bg-gradient-to-r from-emerald-400 to-gold transition-all duration-700" style={{ width: `${pct}%` }} />
-                </div>
-              </div>
             </div>
           </div>
         </div>

@@ -2,8 +2,9 @@
 
 import * as THREE from "three";
 import { useFrame } from "@react-three/fiber";
-import { useEffect, useMemo, useRef, type MutableRefObject } from "react";
+import { memo, useEffect, useMemo, useRef, type MutableRefObject } from "react";
 import { CEIL_Y, DRIVER_SEAT_DZ, FLOOR_Y, PITCH, ROOF_TOP, WHEEL_DZ, WHEEL_R_RING, WHEEL_TILT, WHEEL_Y, driverX, type Layout } from "@/lib/layout";
+import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import type { Motion } from "./scenery";
 
 const WALL_T = 0.04;
@@ -29,38 +30,104 @@ function extrude(shape: THREE.Shape, depth: number) {
   return new THREE.ExtrudeGeometry(shape, { depth, bevelEnabled: false, curveSegments: 10 });
 }
 
+/** Exact livery wording painted on BOTH sides of the coach (the ★ is drawn as a vector star so it never depends on a font glyph). */
+export const BUS_SIDE_BRANDING = "SATKHIRA GOVT COLLAGE ★ ACCOUNTING DEPARTMENT";
+
+function starPath(g: CanvasRenderingContext2D, cx: number, cy: number, R: number) {
+  const r = R * 0.4;
+  g.beginPath();
+  for (let i = 0; i < 10; i++) {
+    const rad = i % 2 === 0 ? R : r;
+    const a = -Math.PI / 2 + (i * Math.PI) / 5;
+    const x = cx + Math.cos(a) * rad;
+    const y = cy + Math.sin(a) * rad;
+    if (i === 0) g.moveTo(x, y);
+    else g.lineTo(x, y);
+  }
+  g.closePath();
+}
+
 function sideTexture(length: number) {
   const bandLen = length - 1.2;
-  const w = 2048;
-  const h = Math.max(48, Math.round((w * 0.62) / bandLen));
+  const w = 3072;
+  const h = Math.max(72, Math.round((w * 0.62) / bandLen));
   const c = document.createElement("canvas");
   c.width = w;
   c.height = h;
   const g = c.getContext("2d")!;
   const grad = g.createLinearGradient(0, 0, w, 0);
-  grad.addColorStop(0, "#0b4f40");
+  grad.addColorStop(0, "#0a4a3c");
   grad.addColorStop(0.5, "#0f6a55");
-  grad.addColorStop(1, "#0b4f40");
+  grad.addColorStop(1, "#0a4a3c");
   g.fillStyle = grad;
   g.fillRect(0, 0, w, h);
+  // gold rails
   g.fillStyle = "#e3b95a";
-  g.fillRect(0, 0, w, Math.max(2, h * 0.06));
-  g.fillRect(0, h - Math.max(2, h * 0.06), w, Math.max(2, h * 0.06));
-  const text = "KUAKATA TOUR 2026   ✦   ACCOUNTING DEPARTMENT";
-  let fs = h * 0.5;
-  g.font = `700 ${fs}px Georgia, 'Times New Roman', serif`;
-  const m = g.measureText(text).width;
-  if (m > w * 0.92) {
-    fs *= (w * 0.92) / m;
-    g.font = `700 ${fs}px Georgia, 'Times New Roman', serif`;
+  const rail = Math.max(2, h * 0.055);
+  g.fillRect(0, 0, w, rail);
+  g.fillRect(0, h - rail, w, rail);
+  g.fillStyle = "rgba(227,185,90,0.55)";
+  g.fillRect(0, rail * 2, w, Math.max(1, rail * 0.3));
+  g.fillRect(0, h - rail * 2 - Math.max(1, rail * 0.3), w, Math.max(1, rail * 0.3));
+
+  const [left, right] = BUS_SIDE_BRANDING.split("★").map((t) => t.trim());
+  let fs = h * 0.44;
+  const font = (px: number) => `800 ${px}px "Trebuchet MS", "Segoe UI", Roboto, Arial, Helvetica, sans-serif`;
+  const layout = (px: number) => {
+    g.font = font(px);
+    const track = px * 0.09;
+    const width = (t: string) => [...t].reduce((a, ch) => a + g.measureText(ch).width + track, -track);
+    const lw = width(left);
+    const rw = width(right);
+    const starW = px * 0.95;
+    const gap = px * 0.8;
+    return { track, lw, rw, starW, gap, total: lw + rw + starW + gap * 2 };
+  };
+  let L = layout(fs);
+  if (L.total > w * 0.94) {
+    fs *= (w * 0.94) / L.total;
+    L = layout(fs);
   }
-  g.textAlign = "center";
+  const drawText = (t: string, x0: number, y: number) => {
+    g.font = font(fs);
+    let x = x0;
+    for (const ch of t) {
+      g.fillText(ch, x, y);
+      x += g.measureText(ch).width + L.track;
+    }
+  };
+  g.textAlign = "left";
   g.textBaseline = "middle";
-  g.fillStyle = "#f7efd8";
-  g.fillText(text, w / 2, h / 2 + fs * 0.04);
+  const y = h / 2 + fs * 0.03;
+  const x = (w - L.total) / 2;
+  // soft drop shadow for depth, then the crisp cream lettering
+  for (const pass of [0, 1]) {
+    let px = x;
+    g.save();
+    if (pass === 0) {
+      g.translate(fs * 0.04, fs * 0.05);
+      g.fillStyle = "rgba(0,0,0,0.45)";
+    } else {
+      g.fillStyle = "#fff6dc";
+    }
+    drawText(left, px, y);
+    px += L.lw + L.gap;
+    starPath(g, px + L.starW / 2, h / 2 + fs * 0.01, L.starW / 2);
+    if (pass === 1) g.fillStyle = "#ffd25a";
+    g.fill();
+    if (pass === 1) {
+      g.lineWidth = Math.max(1, fs * 0.035);
+      g.strokeStyle = "#b8862a";
+      g.stroke();
+      g.fillStyle = "#fff6dc";
+    }
+    px += L.starW + L.gap;
+    drawText(right, px, y);
+    g.restore();
+  }
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
-  t.anisotropy = 4;
+  t.anisotropy = 8;
   return t;
 }
 
@@ -81,46 +148,68 @@ function signTexture() {
   return t;
 }
 
+// Wheel parts are built once and shared by all six wheels (one geometry + material set, no per-wheel allocations).
+let _wheel: { tyre: THREE.BufferGeometry; rim: THREE.BufferGeometry; hub: THREE.BufferGeometry; tyreM: THREE.Material; rimM: THREE.Material; hubM: THREE.Material } | null = null;
+function wheelParts() {
+  if (_wheel) return _wheel;
+  const tyre = new THREE.CylinderGeometry(WHEEL_R, WHEEL_R, 0.3, 24);
+  tyre.rotateZ(Math.PI / 2);
+  const rim = new THREE.CylinderGeometry(0.3, 0.3, 0.3, 16);
+  rim.rotateZ(Math.PI / 2);
+  rim.translate(0.02, 0, 0);
+  // hub cap + 5 lug nuts merged into one geometry (outer face is +X; mirrored with scale on the left side)
+  const parts: THREE.BufferGeometry[] = [];
+  const cap = new THREE.CylinderGeometry(0.1, 0.1, 0.04, 10);
+  cap.rotateZ(Math.PI / 2);
+  cap.translate(0.16, 0, 0);
+  parts.push(cap);
+  for (let i = 0; i < 5; i++) {
+    const lug = new THREE.BoxGeometry(0.03, 0.05, 0.05);
+    lug.translate(0.165, Math.cos((i / 5) * Math.PI * 2) * 0.2, Math.sin((i / 5) * Math.PI * 2) * 0.2);
+    parts.push(lug);
+  }
+  const hub = mergeGeometries(parts)!;
+  parts.forEach((g) => g.dispose());
+  _wheel = {
+    tyre,
+    rim,
+    hub,
+    tyreM: new THREE.MeshStandardMaterial({ color: "#141416", roughness: 0.95 }),
+    rimM: new THREE.MeshStandardMaterial({ color: "#b9bec6", metalness: 0.8, roughness: 0.35 }),
+    hubM: new THREE.MeshStandardMaterial({ color: "#3a3d44", metalness: 0.6, roughness: 0.45 }),
+  };
+  return _wheel;
+}
+
 function Wheel({ x, z, motion }: { x: number; z: number; motion: MutableRefObject<Motion> }) {
   const spin = useRef<THREE.Group>(null);
+  const w = wheelParts();
   useFrame((_, dt) => {
-    if (spin.current && motion.current.v > 0.01) spin.current.rotation.x -= (motion.current.v / WHEEL_R) * dt;
+    if (spin.current && motion.current.v > 0.01) spin.current.rotation.x -= (motion.current.v / WHEEL_R) * Math.min(dt, 0.08);
   });
   const out = x > 0 ? 1 : -1;
   return (
     <group position={[x, WHEEL_R, z]}>
-      <group ref={spin}>
-        <mesh rotation={[0, 0, Math.PI / 2]}>
-          <cylinderGeometry args={[WHEEL_R, WHEEL_R, 0.3, 24]} />
-          <meshStandardMaterial color="#141416" roughness={0.95} />
-        </mesh>
-        <mesh rotation={[0, 0, Math.PI / 2]} position={[out * 0.02, 0, 0]}>
-          <cylinderGeometry args={[0.3, 0.3, 0.3, 16]} />
-          <meshStandardMaterial color="#b9bec6" metalness={0.8} roughness={0.35} />
-        </mesh>
-        <mesh rotation={[0, 0, Math.PI / 2]} position={[out * 0.16, 0, 0]}>
-          <cylinderGeometry args={[0.1, 0.1, 0.04, 10]} />
-          <meshStandardMaterial color="#555a62" metalness={0.7} roughness={0.4} />
-        </mesh>
-        {[0, 1, 2, 3, 4].map((i) => (
-          <mesh key={i} position={[out * 0.165, Math.cos((i / 5) * Math.PI * 2) * 0.2, Math.sin((i / 5) * Math.PI * 2) * 0.2]}>
-            <boxGeometry args={[0.03, 0.05, 0.05]} />
-            <meshStandardMaterial color="#2a2d33" />
-          </mesh>
-        ))}
+      <group ref={spin} scale={[out, 1, 1]}>
+        <mesh geometry={w.tyre} material={w.tyreM} />
+        <mesh geometry={w.rim} material={w.rimM} />
+        <mesh geometry={w.hub} material={w.hubM} />
       </group>
     </group>
   );
 }
 
-export function Bus({
+export const Bus = memo(function Bus({
   layout,
   motion,
   ghost,
+  cabinLights = true,
 }: {
   layout: Layout;
   motion: MutableRefObject<Motion>;
   ghost: boolean;
+  /** Warm interior point lights. Skipped on the exterior-only hero shot (3 fewer lights in every fragment shader). */
+  cabinLights?: boolean;
 }) {
   const { dims } = layout;
   const L = dims.length;
@@ -206,6 +295,24 @@ export function Bus({
     [geos, textures],
   );
 
+  // Lit (not unlit) so the lettering shades with the scene; a little emissive keeps it legible on the shadowed side.
+  const brandMat = useMemo(
+    () =>
+      new THREE.MeshStandardMaterial({
+        map: textures.side,
+        emissiveMap: textures.side,
+        emissive: new THREE.Color("#ffffff"),
+        emissiveIntensity: 0.3,
+        roughness: 0.55,
+        metalness: 0.05,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2,
+      }),
+    [textures],
+  );
+  useEffect(() => () => brandMat.dispose(), [brandMat]);
+
   const roofMat = useRef<THREE.MeshStandardMaterial>(null);
   useFrame(() => {
     const target = ghost ? 0.13 : 1;
@@ -259,9 +366,8 @@ export function Bus({
 
       {/* ---------- Livery decals ---------- */}
       {[1, -1].map((s) => (
-        <mesh key={s} position={[(s * (W / 2 + 0.004)), FLOOR_Y + 0.33, 0]} rotation={[0, s * (Math.PI / 2), 0]}>
+        <mesh key={s} name={s > 0 ? "branding-right" : "branding-left"} position={[s * (W / 2 + 0.004), FLOOR_Y + 0.33, 0]} rotation={[0, s * (Math.PI / 2), 0]} material={brandMat}>
           <planeGeometry args={[bandLen, 0.62]} />
-          <meshBasicMaterial map={textures.side} toneMapped={false} />
         </mesh>
       ))}
       <mesh position={[0, 3.2, -L / 2 - 0.004]} rotation={[0, Math.PI, 0]}>
@@ -375,7 +481,7 @@ export function Bus({
           <meshStandardMaterial color="#8f949b" roughness={0.6} />
         </mesh>
       ))}
-      {lightZ.map((z) => (
+      {cabinLights && lightZ.map((z) => (
         <pointLight key={z} position={[dims.aisleX, CEIL_Y - 0.3, z]} intensity={4.5} distance={7.5} decay={2} color="#fff0d2" />
       ))}
 
@@ -434,4 +540,4 @@ export function Bus({
       </mesh>
     </group>
   );
-}
+});

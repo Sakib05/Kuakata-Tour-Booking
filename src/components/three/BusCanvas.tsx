@@ -3,6 +3,7 @@
 import { Canvas } from "@react-three/fiber";
 import { useEffect, useRef } from "react";
 import { BusScene, type BusSceneProps } from "./BusScene";
+import { AdaptiveQuality, SceneReady, isCoarsePointer } from "./perf";
 
 export default function BusCanvas(props: BusSceneProps & { onReady?: () => void; onLost?: () => void }) {
   const { onReady, onLost, ...scene } = props;
@@ -14,7 +15,9 @@ export default function BusCanvas(props: BusSceneProps & { onReady?: () => void;
     };
   }, []);
   // The bus now keeps moving continuously, so keep the render cost sane on phones / tablets.
-  const dpr: [number, number] = typeof window !== "undefined" && window.matchMedia("(pointer: coarse)").matches ? [1, 1.35] : [1, 1.75];
+  const coarse = isCoarsePointer();
+  const maxDpr = coarse ? 1.5 : 1.75;
+  const dpr: [number, number] = [1, maxDpr];
   return (
     <Canvas
       shadows
@@ -22,17 +25,18 @@ export default function BusCanvas(props: BusSceneProps & { onReady?: () => void;
       dpr={dpr}
       gl={{ antialias: true, powerPreference: "high-performance" }}
       camera={{ fov: 42, near: 0.3, far: 1600, position: [9, 6, 12] }}
-      style={{ touchAction: "none" }}
+      style={{ touchAction: "none", overscrollBehavior: "none" }}
       onCreated={({ gl }) => {
         gl.domElement.addEventListener("webglcontextlost", (e) => {
           e.preventDefault();
           // Ignore the context loss caused by our own unmount.
           setTimeout(() => mounted.current && onLost?.(), 60);
         });
-        onReady?.();
       }}
     >
       <BusScene {...scene} />
+      <AdaptiveQuality max={maxDpr} />
+      <SceneReady onReady={onReady} />
     </Canvas>
   );
 }

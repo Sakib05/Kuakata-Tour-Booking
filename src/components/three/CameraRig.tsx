@@ -16,6 +16,13 @@ interface Pose {
   fov: number;
 }
 
+interface Base {
+  pos: THREE.Vector3;
+  yaw: number;
+  pitch: number;
+  fov: number;
+}
+
 interface Tween {
   t: number;
   dur: number;
@@ -65,33 +72,70 @@ export function presetFor(name: PresetName, dims: BusDims, aspect: number) {
   return { pos, target };
 }
 
+/** Critically damped spring (Unity-style SmoothDamp). Keeps velocity when the target moves, so re-targeting never jerks. */
+function smoothDamp(cur: number, target: number, vel: number[], i: number, smoothTime: number, dt: number) {
+  const omega = 2 / Math.max(0.0001, smoothTime);
+  const x = omega * dt;
+  const e = 1 / (1 + x + 0.48 * x * x + 0.235 * x * x * x);
+  const change = cur - target;
+  const temp = (vel[i] + omega * change) * dt;
+  vel[i] = (vel[i] - omega * temp) * e;
+  return target + (change + temp) * e;
+}
+
+const SWIPE_DIST = 56; // px — a deliberate swipe
+const SWIPE_FLICK_DIST = 26; // px — a quick flick
+const SWIPE_FLICK_SPEED = 0.5; // px / ms
+const NAV_COOLDOWN = 380; // ms between two seat changes
+
 export function CameraRig({
   dims,
   seat,
   mode,
   view,
   preset,
+  onNavigate,
 }: {
   dims: BusDims;
   seat: SeatDef | null;
   mode: "overview" | "seat";
   view: { name: ViewName; n: number };
   preset: { name: PresetName; n: number };
+  /** Swipe / drag / arrow request to move to the next (1) or previous (-1) seat. Returns false at either end. */
+  onNavigate?: (dir: 1 | -1) => boolean;
 }) {
   const { camera, gl, size } = useThree();
   const cam = camera as THREE.PerspectiveCamera;
   const [orbit, setOrbit] = useState(true);
   const ctrl = useRef<ComponentRef<typeof OrbitControls>>(null);
+  const navRef = useRef(onNavigate);
+  navRef.current = onNavigate;
   const st = useRef({
-    yaw: 0,
-    pitch: 0,
-    fov: 72,
-    baseFov: 72,
     tween: null as Tween | null,
     saved: null as { pos: THREE.Vector3; target: THREE.Vector3 } | null,
     target: V(0, 1.8, 0),
     inFp: false,
     first: true,
+    // seat follow camera (smoothed towards `base`)
+    follow: false,
+    base: { pos: V(0, 0, 0), yaw: 0, pitch: 0, fov: 72 } as Base,
+    cx: 0,
+    cy: 0,
+    cz: 0,
+    cyaw: 0,
+    cpitch: 0,
+    cfov: 72,
+    lift: 0,
+    liftCur: 0,
+    navTotal: 1,
+    vel: [0, 0, 0, 0, 0, 0, 0, 0],
+    // user adjustments
+    userPitch: 0,
+    zoom: 0,
+    drag: 0,
+    dragGoal: 0,
+    lastView: -1,
+    lastNav: 0,
   });
   const aspect = size.width / Math.max(1, size.height);
   const aspectRef = useRef(aspect);
@@ -128,7 +172,7 @@ export function CameraRig({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [preset.n]);
 
-  // Seat first-person / return to overview
+  // Seat first-person / seat-to-seat glide / return to overview
   useEffect(() => {
     const s = st.current;
     if (mode === "seat" && seat) {
@@ -139,30 +183,73 @@ export function CameraRig({
           target: ctrl.current ? ctrl.current.target.clone() : s.target.clone(),
         };
         s.inFp = true;
+        s.follow = false;
+        s.userPitch = 0;
+        s.zoom = 0;
+        s.drag = 0;
+        s.dragGoal = 0;
         setOrbit(false);
       }
       const portrait = aspectRef.current < 1;
-      s.baseFov = portrait ? 92 : 72;
+      const baseFov = portrait ? 92 : 72;
       const eye = V(seat.x, FLOOR_Y + EYE_H, seat.z + 0.02);
       let pose: Pose;
-      if (view.name === "left") pose = { pos: eye, yaw: Math.PI / 2, pitch: -0.04, fov: s.baseFov };
-      else if (view.name === "right") pose = { pos: eye, yaw: -Math.PI / 2, pitch: -0.04, fov: s.baseFov };
+      if (view.name === "left") pose = { pos: eye, yaw: Math.PI / 2, pitch: -0.04, fov: baseFov };
+      else if (view.name === "right") pose = { pos: eye, yaw: -Math.PI / 2, pitch: -0.04, fov: baseFov };
       else if (view.name === "interior")
         pose = {
           pos: V(dims.aisleX, FLOOR_Y + 1.5, Math.max(-dims.length / 2 + 1.5, seat.z - 1.4)),
           yaw: Math.PI,
           pitch: -0.14,
-          fov: s.baseFov + 8,
+          fov: baseFov + 8,
         };
-      else pose = { pos: eye, yaw: 0, pitch: -0.02, fov: s.baseFov };
+      else pose = { pos: eye, yaw: 0, pitch: -0.02, fov: baseFov };
       cam.near = 0.12;
-      startTween(pose, first ? 1.5 : 0.85, () => {
-        s.yaw = pose.yaw;
-        s.pitch = pose.pitch;
-        s.fov = pose.fov;
-      });
+      if (s.lastView !== view.n) {
+        s.userPitch = 0; // a new view from the menu starts level
+        s.lastView = view.n;
+      }
+
+      if (first) {
+        startTween(pose, 1.5, () => {
+          s.cx = pose.pos.x;
+          s.cy = pose.pos.y;
+          s.cz = pose.pos.z;
+          s.cyaw = pose.yaw;
+          s.cpitch = pose.pitch;
+          s.cfov = pose.fov;
+          s.liftCur = 0;
+          s.vel.fill(0);
+          s.base = { pos: pose.pos.clone(), yaw: pose.yaw, pitch: pose.pitch, fov: pose.fov };
+          s.follow = true;
+        });
+        s.base = { pos: pose.pos.clone(), yaw: pose.yaw, pitch: pose.pitch, fov: pose.fov };
+      } else {
+        if (!s.follow) {
+          // interrupted the entry tween: continue from wherever the camera currently is
+          const e = new THREE.Euler().setFromQuaternion(cam.quaternion, "YXZ");
+          s.cx = cam.position.x;
+          s.cy = cam.position.y;
+          s.cz = cam.position.z;
+          s.cyaw = e.y;
+          s.cpitch = e.x;
+          s.cfov = cam.fov;
+          s.liftCur = 0;
+          s.vel.fill(0);
+          s.tween = null;
+          s.follow = true;
+        }
+        const yaw = s.cyaw + wrap(pose.yaw - s.cyaw); // shortest way round
+        s.base = { pos: pose.pos.clone(), yaw, pitch: pose.pitch, fov: pose.fov };
+        const dist = Math.hypot(pose.pos.x - s.cx, pose.pos.z - s.cz);
+        s.navTotal = Math.max(0.001, dist);
+        // rise over the passengers' heads while crossing between seats
+        s.lift = dist < 0.15 ? 0 : Math.min(0.5, 0.2 + dist * 0.3);
+      }
     } else if (s.inFp) {
       s.inFp = false;
+      s.follow = false;
+      s.dragGoal = 0;
       const sv = s.saved ?? { pos: V(8, 6, 11), target: V(0, 1.8, 0) };
       s.target.copy(sv.target);
       cam.near = 0.3;
@@ -171,16 +258,30 @@ export function CameraRig({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mode, view.n, seat?.label]);
 
-  // Look-around input (drag / pinch / wheel) while in a seat
+  // Seat-mode input: horizontal swipe / mouse drag = previous / next seat, vertical drag = tilt, pinch / wheel = zoom
   useEffect(() => {
     if (mode !== "seat") return;
     const el = gl.domElement;
+    const s = st.current;
     const pts = new Map<number, { x: number; y: number }>();
     let pinch = 0;
-    const s = st.current;
+    let g: { id: number; sx: number; sy: number; ly: number; t0: number; axis: "h" | "v" | "pinch" | null } | null = null;
+
+    const tryNavigate = (dir: 1 | -1) => {
+      const now = performance.now();
+      if (s.tween || now - s.lastNav < NAV_COOLDOWN) return false;
+      const moved = navRef.current?.(dir) ?? false;
+      if (moved) s.lastNav = now;
+      return moved;
+    };
+
     const down = (e: PointerEvent) => {
+      if (e.pointerType === "mouse" && e.button !== 0) return;
       pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
-      if (pts.size === 2) {
+      if (pts.size === 1) g = { id: e.pointerId, sx: e.clientX, sy: e.clientY, ly: e.clientY, t0: performance.now(), axis: null };
+      else if (g) {
+        g.axis = "pinch";
+        s.dragGoal = 0;
         const [a, b] = [...pts.values()];
         pinch = Math.hypot(a.x - b.x, a.y - b.y);
       }
@@ -190,36 +291,79 @@ export function CameraRig({
     };
     const move = (e: PointerEvent) => {
       const p = pts.get(e.pointerId);
-      if (!p || s.tween) return;
-      const dx = e.clientX - p.x;
-      const dy = e.clientY - p.y;
+      if (!p || !g || s.tween) return;
       p.x = e.clientX;
       p.y = e.clientY;
-      if (pts.size === 1) {
-        const k = 0.0042 * (s.fov / 72);
-        s.yaw += dx * k;
-        s.pitch = THREE.MathUtils.clamp(s.pitch + dy * k, -1.25, 1.25);
-      } else if (pts.size === 2) {
-        const [a, b] = [...pts.values()];
-        const d = Math.hypot(a.x - b.x, a.y - b.y);
-        s.fov = THREE.MathUtils.clamp(s.fov - (d - pinch) * 0.12, 42, 110);
-        pinch = d;
+      if (g.axis === "pinch") {
+        if (pts.size >= 2) {
+          const [a, b] = [...pts.values()];
+          const d = Math.hypot(a.x - b.x, a.y - b.y);
+          s.zoom = THREE.MathUtils.clamp(s.zoom - (d - pinch) * 0.12, -40, 40);
+          pinch = d;
+        }
+        return;
       }
+      if (e.pointerId !== g.id) return;
+      const dx = e.clientX - g.sx;
+      const dy = e.clientY - g.sy;
+      if (!g.axis && Math.hypot(dx, dy) > 8) g.axis = Math.abs(dx) > Math.abs(dy) * 1.15 ? "h" : "v";
+      if (g.axis === "h") {
+        s.dragGoal = THREE.MathUtils.clamp(dx * 0.0022, -0.3, 0.3);
+      } else if (g.axis === "v") {
+        s.userPitch = THREE.MathUtils.clamp(s.userPitch + (e.clientY - g.ly) * 0.0035, -0.6, 0.6);
+      }
+      g.ly = e.clientY;
     };
     const up = (e: PointerEvent) => {
-      pts.delete(e.pointerId);
-      pinch = 0;
+      const had = pts.delete(e.pointerId);
+      if (pts.size < 2) pinch = 0;
+      if (!had || !g || e.pointerId !== g.id) {
+        if (pts.size === 0) g = null;
+        return;
+      }
+      const gest = g;
+      g = null;
+      s.dragGoal = 0;
+      if (gest.axis !== "h" || e.type === "pointercancel") return;
+      const dx = e.clientX - gest.sx;
+      const dt = Math.max(1, performance.now() - gest.t0);
+      const speed = Math.abs(dx) / dt;
+      if (Math.abs(dx) >= SWIPE_DIST || (Math.abs(dx) >= SWIPE_FLICK_DIST && speed >= SWIPE_FLICK_SPEED)) {
+        tryNavigate(dx < 0 ? 1 : -1); // swipe left -> next seat, swipe right -> previous seat
+      }
     };
+
+    // Trackpad two-finger swipes / horizontal wheels: exactly one seat per physical gesture
+    let wheelAcc = 0;
+    let wheelLocked = false;
+    let wheelTimer: ReturnType<typeof setTimeout> | undefined;
     const wheel = (e: WheelEvent) => {
       e.preventDefault();
-      s.fov = THREE.MathUtils.clamp(s.fov + e.deltaY * 0.04, 42, 110);
+      if (Math.abs(e.deltaX) > Math.abs(e.deltaY)) {
+        clearTimeout(wheelTimer);
+        wheelTimer = setTimeout(() => {
+          wheelAcc = 0;
+          wheelLocked = false;
+        }, 160);
+        if (wheelLocked) return;
+        wheelAcc += e.deltaX;
+        if (Math.abs(wheelAcc) > 70) {
+          tryNavigate(wheelAcc > 0 ? 1 : -1);
+          wheelLocked = true;
+        }
+      } else {
+        s.zoom = THREE.MathUtils.clamp(s.zoom + e.deltaY * 0.04, -40, 40);
+      }
     };
+
     el.addEventListener("pointerdown", down);
     el.addEventListener("pointermove", move);
     el.addEventListener("pointerup", up);
     el.addEventListener("pointercancel", up);
     el.addEventListener("wheel", wheel, { passive: false });
     return () => {
+      clearTimeout(wheelTimer);
+      s.dragGoal = 0;
       el.removeEventListener("pointerdown", down);
       el.removeEventListener("pointermove", move);
       el.removeEventListener("pointerup", up);
@@ -245,10 +389,25 @@ export function CameraRig({
         s.tween = null;
         tw.onDone?.();
       }
-    } else if (s.inFp) {
-      cam.rotation.set(s.pitch, s.yaw, 0, "YXZ");
-      if (Math.abs(cam.fov - s.fov) > 0.01) {
-        cam.fov = s.fov;
+    } else if (s.inFp && s.follow) {
+      const b = s.base;
+      const v = s.vel;
+      const T = 0.34;
+      s.cx = smoothDamp(s.cx, b.pos.x, v, 0, T, dt);
+      s.cz = smoothDamp(s.cz, b.pos.z, v, 1, T, dt);
+      s.cy = smoothDamp(s.cy, b.pos.y, v, 2, T, dt);
+      s.cyaw = smoothDamp(s.cyaw, b.yaw, v, 3, T, dt);
+      s.cpitch = smoothDamp(s.cpitch, THREE.MathUtils.clamp(b.pitch + s.userPitch, -1.25, 1.25), v, 4, T * 0.6, dt);
+      s.cfov = smoothDamp(s.cfov, THREE.MathUtils.clamp(b.fov + s.zoom, 42, 110), v, 5, T * 0.6, dt);
+      s.drag = smoothDamp(s.drag, s.dragGoal, v, 6, 0.1, dt);
+      // arc up over the seats while travelling, settle back at the destination
+      const rem = Math.hypot(b.pos.x - s.cx, b.pos.z - s.cz);
+      const p = THREE.MathUtils.clamp(1 - rem / s.navTotal, 0, 1);
+      s.liftCur = smoothDamp(s.liftCur, s.lift * Math.sin(Math.PI * p), v, 7, 0.12, dt);
+      cam.position.set(s.cx, s.cy + s.liftCur, s.cz);
+      cam.rotation.set(s.cpitch, s.cyaw + s.drag, 0, "YXZ");
+      if (Math.abs(cam.fov - s.cfov) > 0.01) {
+        cam.fov = s.cfov;
         cam.updateProjectionMatrix();
       }
     }

@@ -2,7 +2,7 @@
 
 import * as THREE from "three";
 import { useFrame, type ThreeEvent } from "@react-three/fiber";
-import { useMemo, useRef, useState } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { FLOOR_Y, STATUS_COLORS, type Layout, type SeatDef, type SeatStatus, type SeatVisual } from "@/lib/layout";
@@ -66,33 +66,62 @@ function seatMats() {
   return m;
 }
 
-const labelMats = new Map<string, THREE.MeshBasicMaterial>();
-function labelMat(label: string) {
-  let m = labelMats.get(label);
-  if (m) return m;
+/* ------------------------------ label atlas ------------------------------ */
+// All 45 seat numbers share ONE canvas texture and ONE merged geometry (1 draw call instead of 45 meshes + 45 canvases).
+const ATLAS_COLS = 8;
+const CELL = 128;
+
+function buildLabels(seats: SeatDef[]) {
+  const rows = Math.max(1, Math.ceil(seats.length / ATLAS_COLS));
   const c = document.createElement("canvas");
-  c.width = 128;
-  c.height = 128;
+  c.width = ATLAS_COLS * CELL;
+  c.height = rows * CELL;
   const g = c.getContext("2d")!;
-  g.font = "800 70px system-ui, Arial, sans-serif";
   g.textAlign = "center";
   g.textBaseline = "middle";
-  const size = label.length > 3 ? 54 : label.length > 2 ? 62 : 72;
-  g.font = `800 ${size}px system-ui, Arial, sans-serif`;
-  g.lineWidth = 9;
-  g.strokeStyle = "rgba(0,0,0,0.55)";
-  g.strokeText(label, 64, 68);
-  g.fillStyle = "#ffffff";
-  g.fillText(label, 64, 68);
-  const t = new THREE.CanvasTexture(c);
-  t.colorSpace = THREE.SRGBColorSpace;
-  m = new THREE.MeshBasicMaterial({ map: t, transparent: true, depthWrite: false, toneMapped: false });
-  labelMats.set(label, m);
-  return m;
+  const parts: THREE.BufferGeometry[] = [];
+  seats.forEach((seat, i) => {
+    const col = i % ATLAS_COLS;
+    const row = Math.floor(i / ATLAS_COLS);
+    const size = seat.label.length > 3 ? 54 : seat.label.length > 2 ? 62 : 72;
+    g.font = `800 ${size}px system-ui, Arial, sans-serif`;
+    g.lineWidth = 9;
+    g.strokeStyle = "rgba(0,0,0,0.55)";
+    g.strokeText(seat.label, col * CELL + 64, row * CELL + 68);
+    g.fillStyle = "#ffffff";
+    g.fillText(seat.label, col * CELL + 64, row * CELL + 68);
+    const q = new THREE.PlaneGeometry(0.27, 0.27);
+    const uv = q.attributes.uv;
+    for (let k = 0; k < uv.count; k++) {
+      uv.setXY(k, (col + uv.getX(k)) / ATLAS_COLS, 1 - (row + 1) / rows + uv.getY(k) / rows);
+    }
+    q.rotateX(-Math.PI / 2);
+    q.translate(seat.x, FLOOR_Y + 0.486, seat.z - 0.02);
+    parts.push(q);
+  });
+  const geometry = mergeGeometries(parts)!;
+  parts.forEach((q) => q.dispose());
+  const map = new THREE.CanvasTexture(c);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.anisotropy = 4;
+  const material = new THREE.MeshBasicMaterial({ map, transparent: true, depthWrite: false, toneMapped: false });
+  return { geometry, material, map };
 }
 
-let _labelGeo: THREE.PlaneGeometry | null = null;
-let _hitGeo: THREE.BoxGeometry | null = null;
+function SeatLabels({ seats }: { seats: SeatDef[] }) {
+  const labels = useMemo(() => buildLabels(seats), [seats]);
+  useEffect(
+    () => () => {
+      labels.geometry.dispose();
+      labels.map.dispose();
+      labels.material.dispose();
+    },
+    [labels],
+  );
+  return <mesh geometry={labels.geometry} material={labels.material} renderOrder={3} frustumCulled={false} />;
+}
+
+const HIT_GEO = new THREE.BoxGeometry(0.46, 1.3, 0.72);
 const hitMat = new THREE.MeshBasicMaterial({ visible: false });
 
 export interface SeatsProps {
@@ -104,66 +133,22 @@ export interface SeatsProps {
   onPick: (label: string) => void;
 }
 
-function SeatItem({
-  seat,
-  visual,
-  hovered,
-  interactive,
-  showLabel,
-  setHover,
-  onPick,
-}: {
-  seat: SeatDef;
-  visual: SeatVisual;
-  hovered: boolean;
-  interactive: boolean;
-  showLabel: boolean;
-  setHover: (l: string | null) => void;
-  onPick: (l: string) => void;
-}) {
-  const g = seatGeos();
-  const m = seatMats();
-  if (!_labelGeo) _labelGeo = new THREE.PlaneGeometry(0.27, 0.27);
-  if (!_hitGeo) _hitGeo = new THREE.BoxGeometry(0.46, 1.3, 0.72);
-  const mat = hovered && interactive ? m[`${visual}-hover`] : m[visual];
-  return (
-    <group
-      position={[seat.x, FLOOR_Y, seat.z]}
-      onClick={
-        interactive
-          ? (e: ThreeEvent<MouseEvent>) => {
-              e.stopPropagation();
-              if (e.delta > 8) return;
-              onPick(seat.label);
-            }
-          : undefined
-      }
-      onPointerOver={
-        interactive
-          ? (e: ThreeEvent<PointerEvent>) => {
-              e.stopPropagation();
-              setHover(seat.label);
-              document.body.style.cursor = "pointer";
-            }
-          : undefined
-      }
-      onPointerOut={
-        interactive
-          ? () => {
-              setHover(null);
-              document.body.style.cursor = "";
-            }
-          : undefined
-      }
-    >
-      <mesh geometry={g.body} material={mat} castShadow receiveShadow />
-      <mesh geometry={g.frame} material={m.frame} receiveShadow />
-      {showLabel && (
-        <mesh geometry={_labelGeo} material={labelMat(seat.label)} position={[0, 0.486, -0.02]} rotation={[-Math.PI / 2, 0, 0]} renderOrder={3} />
-      )}
-      {interactive && <mesh geometry={_hitGeo} material={hitMat} position={[0, 0.65, 0.04]} />}
-    </group>
-  );
+/** One InstancedMesh per look (status / hover). Capacity is fixed; only `count` + matrices change. */
+function SeatGroup({ geo, mat, seats, capacity, shadows }: { geo: THREE.BufferGeometry; mat: THREE.Material; seats: SeatDef[]; capacity: number; shadows: boolean }) {
+  const ref = useRef<THREE.InstancedMesh>(null);
+  useLayoutEffect(() => {
+    const m = ref.current;
+    if (!m) return;
+    const o = new THREE.Object3D();
+    seats.forEach((seat, i) => {
+      o.position.set(seat.x, FLOOR_Y, seat.z);
+      o.updateMatrix();
+      m.setMatrixAt(i, o.matrix);
+    });
+    m.count = seats.length;
+    m.instanceMatrix.needsUpdate = true;
+  }, [seats]);
+  return <instancedMesh ref={ref} args={[geo, mat, capacity]} castShadow={shadows} receiveShadow frustumCulled={false} visible={seats.length > 0} />;
 }
 
 function Marker({ seat }: { seat: SeatDef }) {
@@ -181,24 +166,60 @@ function Marker({ seat }: { seat: SeatDef }) {
   );
 }
 
-export function Seats({ layout, status, selected, interactive, showLabels, onPick }: SeatsProps) {
+export const Seats = memo(function Seats({ layout, status, selected, interactive, showLabels, onPick }: SeatsProps) {
   const [hover, setHover] = useState<string | null>(null);
-  const selSeat = useMemo(() => layout.seats.find((s) => s.label === selected) ?? null, [layout, selected]);
+  const g = seatGeos();
+  const m = seatMats();
+  const selSeat = useMemo(() => layout.seats.find((x) => x.label === selected) ?? null, [layout, selected]);
+
+  const groups = useMemo(() => {
+    const map = new Map<string, SeatDef[]>();
+    for (const seat of layout.seats) {
+      const visual: SeatVisual = seat.label === selected ? "selected" : (status[seat.label] ?? "available");
+      const key = interactive && hover === seat.label ? `${visual}-hover` : visual;
+      const arr = map.get(key);
+      if (arr) arr.push(seat);
+      else map.set(key, [seat]);
+    }
+    return map;
+  }, [layout, status, selected, hover, interactive]);
+
+  // every key that can ever occur is rendered (empty ones are hidden) so instanced meshes are never re-created
+  const keys = useMemo(() => Object.keys(STATUS_COLORS).flatMap((k) => [k, `${k}-hover`]), []);
+  const cap = layout.seats.length;
   return (
     <group>
-      {layout.seats.map((s) => (
-        <SeatItem
-          key={s.key}
-          seat={s}
-          visual={s.label === selected ? "selected" : (status[s.label] ?? "available")}
-          hovered={hover === s.label}
-          interactive={interactive}
-          showLabel={showLabels}
-          setHover={setHover}
-          onPick={onPick}
-        />
+      {keys.map((k) => (
+        <SeatGroup key={k} geo={g.body} mat={m[k]} seats={groups.get(k) ?? EMPTY} capacity={cap} shadows />
       ))}
+      <SeatGroup key="frame" geo={g.frame} mat={m.frame} seats={layout.seats} capacity={cap} shadows={false} />
+      {showLabels && <SeatLabels seats={layout.seats} />}
+      {interactive &&
+        layout.seats.map((seat) => (
+          <mesh
+            key={seat.key}
+            geometry={HIT_GEO}
+            material={hitMat}
+            position={[seat.x, FLOOR_Y + 0.65, seat.z + 0.04]}
+            onClick={(e: ThreeEvent<MouseEvent>) => {
+              e.stopPropagation();
+              if (e.delta > 8) return;
+              onPick(seat.label);
+            }}
+            onPointerOver={(e: ThreeEvent<PointerEvent>) => {
+              e.stopPropagation();
+              setHover(seat.label);
+              document.body.style.cursor = "pointer";
+            }}
+            onPointerOut={() => {
+              setHover((h) => (h === seat.label ? null : h));
+              document.body.style.cursor = "";
+            }}
+          />
+        ))}
       {selSeat && interactive && <Marker seat={selSeat} />}
     </group>
   );
-}
+});
+
+const EMPTY: SeatDef[] = [];

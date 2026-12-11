@@ -11,18 +11,27 @@ const easeOutBack = (t: number) => {
   return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
 };
 
-/** One seated passenger. Pops in when the seat gets booked. */
-function Passenger({ seat, gender }: { seat: SeatDef; gender: Gender }) {
+/** One seated passenger. Pops in when the seat gets booked; eases out of the way when it would block the camera. */
+function Passenger({ seat, gender, hidden }: { seat: SeatDef; gender: Gender; hidden: boolean }) {
   const group = useRef<THREE.Group>(null);
   const t = useRef(0);
+  const vis = useRef(hidden ? 0 : 1);
   const geo = useMemo(() => passengerGeometry(gender, variantOf(seat.label)), [gender, seat.label]);
   const mat = peopleMaterial();
   useFrame((_, dt) => {
     const g = group.current;
-    if (!g || t.current >= 1) return;
-    t.current = Math.min(1, t.current + Math.min(dt, 0.05) / 0.45);
-    const s = Math.max(0.001, easeOutBack(t.current));
+    if (!g) return;
+    const goal = hidden ? 0 : 1;
+    if (t.current >= 1 && vis.current === goal) return; // settled: nothing to do this frame
+    const step = Math.min(dt, 0.05);
+    if (t.current < 1) t.current = Math.min(1, t.current + step / 0.45);
+    if (vis.current !== goal) {
+      const d = step / 0.28;
+      vis.current = goal > vis.current ? Math.min(goal, vis.current + d) : Math.max(goal, vis.current - d);
+    }
+    const s = Math.max(0.001, easeOutBack(t.current) * vis.current);
     g.scale.setScalar(s);
+    g.visible = s > 0.004;
   });
   return (
     <group ref={group} position={[seat.x, FLOOR_Y, seat.z]} scale={0.001} userData={{ seat: seat.label, gender }}>
@@ -62,8 +71,8 @@ export function Passengers({
     <group>
       {layout.seats.map((s) => {
         const g = genders[s.label];
-        if (!g || s.label === hidden) return null;
-        return <Passenger key={`${s.label}:${g}`} seat={s} gender={g} />;
+        if (!g) return null;
+        return <Passenger key={`${s.label}:${g}`} seat={s} gender={g} hidden={s.label === hidden} />;
       })}
     </group>
   );

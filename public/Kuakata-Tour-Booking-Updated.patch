@@ -1,0 +1,1777 @@
+From 7860197d0a8bf503e54b066c527c8ea186aee451 Mon Sep 17 00:00:00 2001
+From: Kuakata Dev <dev@example.com>
+Date: Fri, 11 Dec 2026 09:47:20 +0000
+Subject: [PATCH] Master Prompt 03: remove homepage seat stats & journey chips,
+ smooth seat swipe, bus side branding, performance optimisation
+
+---
+ .env.example                         |   2 +
+ .gitignore                           |   5 +
+ CHANGES.md                           |  47 ++++++
+ next.config.ts                       |  14 +-
+ src/App.tsx                          |  33 +++-
+ src/app/ClientRoot.tsx               |  12 +-
+ src/app/Root.tsx                     |   2 +-
+ src/components/BookingExperience.tsx |  71 ++++++--
+ src/components/LandingClient.tsx     |  51 +++---
+ src/components/three/Bus.tsx         | 192 +++++++++++++++++-----
+ src/components/three/BusCanvas.tsx   |  10 +-
+ src/components/three/BusScene.tsx    |  19 ++-
+ src/components/three/CameraRig.tsx   | 233 ++++++++++++++++++++++-----
+ src/components/three/HeroCanvas.tsx  |   7 +-
+ src/components/three/People.tsx      |  23 ++-
+ src/components/three/Seats.tsx       | 213 +++++++++++++-----------
+ src/components/three/perf.tsx        |  83 ++++++++++
+ src/lib/mockApi.ts                   |  31 ++++
+ src/lib/mockServer.ts                |  63 +++-----
+ 19 files changed, 819 insertions(+), 292 deletions(-)
+ create mode 100644 .env.example
+ create mode 100644 .gitignore
+ create mode 100644 CHANGES.md
+ create mode 100644 src/components/three/perf.tsx
+ create mode 100644 src/lib/mockApi.ts
+
+diff --git a/.env.example b/.env.example
+new file mode 100644
+index 0000000..b53c272
+--- /dev/null
++++ b/.env.example
+@@ -0,0 +1,2 @@
++# Only needed by the optional Postgres/Drizzle scaffold (src/db). The booking app itself runs entirely in the browser.
++DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:5432/app_db
+diff --git a/.gitignore b/.gitignore
+new file mode 100644
+index 0000000..175e57c
+--- /dev/null
++++ b/.gitignore
+@@ -0,0 +1,5 @@
++node_modules
++.next
++.env
++*.tsbuildinfo
++next-env.d.ts
+diff --git a/CHANGES.md b/CHANGES.md
+new file mode 100644
+index 0000000..fa8b0b1
+--- /dev/null
++++ b/CHANGES.md
+@@ -0,0 +1,47 @@
++# Master Prompt 03 — UI refinement, 3D experience & performance
++
++Base: https://github.com/Sakib05/Kuakata-Tour-Booking (`main`, commit a645e6c). Nothing was rebuilt from scratch.
++(The repository contains the full source but no `kuakata-3d-bus-booking.zip`; the committed source was used.)
++
++## What changed
++1. **Homepage** – removed the Total / Booked / Available cards and the "Live seat status" bar. The legend and live counts remain inside the booking screen.
++2. **Explore section** – removed the journey chips (Green Countryside, Rural Village, Highway, Sunset). The journey is fixed to the countryside scene; the 3D bus, camera menu and seat experience are untouched.
++3. **Seat exploration swipe** (`three/CameraRig.tsx`, `BookingExperience.tsx`)
++   - Horizontal swipe / mouse-drag: left = next seat, right = previous seat. Order is row by row, left to right; unavailable seats are skipped.
++   - Axis-locked gesture recogniser (touch + mouse via Pointer Events, `touch-action: none`), distance/flick thresholds, one seat per gesture, 380 ms cooldown, first/last seat boundaries with a rubber-band bounce.
++   - Camera follows with a critically-damped spring (velocity preserved when re-targeted), arcs over the passengers' heads between seats, finger "pull" feedback while dragging.
++   - Extras: Prev / Next buttons with a "C2 6 / 33" counter, ← → keys, trackpad two-finger swipe, vertical drag = tilt, pinch / wheel = zoom.
++   - The bus / scenery motion loop is independent and never reset by navigation. The seat ahead now scales away/back instead of unmounting (no pop/flicker), and seat changes no longer trigger a shadow-map rebuild.
++4. **Bus branding** (`three/Bus.tsx`) – `SATKHIRA GOVT COLLAGE ★ ACCOUNTING DEPARTMENT` painted into a 3072-px texture on a decal attached to the bus body on BOTH sides (lit PBR material, vector ★, drop-shadowed cream lettering on the green/gold livery band). Verified from the Left and Right camera views.
++5. **Performance** – see below.
++
++## Performance work
++| Area | Before | After |
++|---|---|---|
++| First paint | blank until JS ran | branded splash is in the prerendered HTML |
++| Route code | one bundle with booking, ticket, admin | `React.lazy` per route; booking/3D chunks prefetched on hover / idle |
++| zod + mock API | in the entry bundle | `lib/mockApi.ts` bridge, mock server loaded lazily |
++| Seats | 45 × (2-3 meshes) + 45 label canvases | 1 InstancedMesh per status + 1 merged label atlas |
++| Wheels | 6 × 8 meshes, per-wheel geometry/material | 6 × 3 meshes, shared geometry/material |
++| Lights (hero) | 3 interior point lights | none (exterior-only shot) |
++| Shadow map | 2048² everywhere | 1024² on touch devices |
++| Loader | lifted at WebGL context creation (scene still compiling) | lifts after `compileAsync` + 2 painted frames (7 s safety timeout) |
++| Resolution | fixed DPR | adaptive DPR governor (down to 0.75 when FPS < 38) |
++| Re-renders | Bus / Seats / BusScene re-rendered with parent | `memo`, stable callbacks |
++
++Measured with headless Chromium + SwiftShader (software WebGL, so absolute FPS is meaningless — compare relatively):
++
++| Metric | Before | After |
++|---|---|---|
++| FCP (desktop / mobile) | 544 / 544 ms | 148 / 104 ms |
++| Draw calls / frame (desktop / mobile) | 225 / 227 | 108 / 111 |
++| Long-task blocking, first 8 s (desktop / mobile) | 587 / 1647 ms | 491 / 1109 ms |
++| Relative FPS (desktop / mobile) | 1.8 / 2.5 | 2.5 / 3.8 |
++| JS transferred on `/` (raw) | 1531 KB | 1513 KB (three.js dominates; booking/admin/zod are now deferred) |
++
++Not measured: real Android GPU frame times (no device available).
++
++## Files
++Modified: `src/App.tsx`, `src/app/ClientRoot.tsx`, `src/app/Root.tsx`, `src/components/BookingExperience.tsx`, `src/components/LandingClient.tsx`, `src/components/three/{Bus,BusCanvas,BusScene,CameraRig,HeroCanvas,People,Seats}.tsx`, `src/lib/mockServer.ts`, `next.config.ts`.
++New: `src/components/three/perf.tsx`, `src/lib/mockApi.ts`, `CHANGES.md`, `.env.example`, `.gitignore`.
++`@react-three/drei` is still used (OrbitControls).
+diff --git a/next.config.ts b/next.config.ts
+index cb651cd..18d3bfc 100644
+--- a/next.config.ts
++++ b/next.config.ts
+@@ -1,5 +1,17 @@
+ import type { NextConfig } from "next";
+ 
+-const nextConfig: NextConfig = {};
++const nextConfig: NextConfig = {
++  poweredByHeader: false,
++  compress: true,
++  // The page is a client-only SPA shell: let the browser cache the static splash HTML briefly, and keep hashed assets immutable.
++  async headers() {
++    return [
++      {
++        source: "/_next/static/:path*",
++        headers: [{ key: "Cache-Control", value: "public, max-age=31536000, immutable" }],
++      },
++    ];
++  },
++};
+ 
+ export default nextConfig;
+diff --git a/src/App.tsx b/src/App.tsx
+index 1964eac..8ae0a91 100644
+--- a/src/App.tsx
++++ b/src/App.tsx
+@@ -1,9 +1,12 @@
+-import { useEffect } from "react";
+-import { AdminClient } from "@/components/AdminClient";
+-import { BookingExperience } from "@/components/BookingExperience";
++import { lazy, Suspense, useEffect } from "react";
+ import { LandingClient } from "@/components/LandingClient";
+-import { TicketView } from "@/components/TicketView";
+ import { usePath, useScrollTopOnRoute } from "@/lib/nav";
++import { Loader } from "@/components/Loader";
++
++// Route-level code splitting: the landing page no longer downloads the booking UI, ticket view or admin panel.
++const BookingExperience = lazy(() => import("@/components/BookingExperience").then((m) => ({ default: m.BookingExperience })));
++const TicketView = lazy(() => import("@/components/TicketView").then((m) => ({ default: m.TicketView })));
++const AdminClient = lazy(() => import("@/components/AdminClient").then((m) => ({ default: m.AdminClient })));
+ 
+ const TITLES: Record<string, string> = {
+   home: "KUAKATA TOUR 2026 — Accounting Department Bus Seat Booking",
+@@ -12,6 +15,14 @@ const TITLES: Record<string, string> = {
+   admin: "Admin — KUAKATA TOUR 2026",
+ };
+ 
++function RouteFallback({ label }: { label?: string }) {
++  return (
++    <div className="relative h-dvh w-full bg-ink">
++      <Loader label={label} />
++    </div>
++  );
++}
++
+ export default function App() {
+   const path = usePath();
+   useScrollTopOnRoute(path);
+@@ -21,19 +32,27 @@ export default function App() {
+   let key = "home";
+   if (parts[0] === "book") {
+     key = "book";
+-    page = <BookingExperience />;
++    page = (
++      <Suspense fallback={<RouteFallback label="Loading the coach…" />}>
++        <BookingExperience />
++      </Suspense>
++    );
+   } else if (parts[0] === "ticket" && parts[1]) {
+     key = "ticket";
+     page = (
+       <main className="min-h-dvh bg-gradient-to-b from-ink-2 to-ink px-4 py-10 sm:py-16">
+-        <TicketView reference={decodeURIComponent(parts[1]).toUpperCase()} />
++        <Suspense fallback={<p className="pulse-soft text-center text-sm text-slate-400">Loading your ticket…</p>}>
++          <TicketView reference={decodeURIComponent(parts[1]).toUpperCase()} />
++        </Suspense>
+       </main>
+     );
+   } else if (parts[0] === "admin") {
+     key = "admin";
+     page = (
+       <main className="min-h-dvh bg-gradient-to-b from-ink-2 to-ink">
+-        <AdminClient />
++        <Suspense fallback={<p className="pulse-soft p-10 text-center text-sm text-slate-400">Loading…</p>}>
++          <AdminClient />
++        </Suspense>
+       </main>
+     );
+   } else {
+diff --git a/src/app/ClientRoot.tsx b/src/app/ClientRoot.tsx
+index 3886f08..d66dd8d 100644
+--- a/src/app/ClientRoot.tsx
++++ b/src/app/ClientRoot.tsx
+@@ -1,8 +1,18 @@
+ "use client";
+ 
+ import dynamic from "next/dynamic";
++import { Loader } from "@/components/Loader";
+ 
+-const Root = dynamic(() => import("./Root"), { ssr: false });
++// ssr:false keeps three.js / the hash router out of the server render, but the `loading` splash IS part of the
++// prerendered HTML — so the very first paint is the branded screen instead of a blank page while JS downloads.
++const Root = dynamic(() => import("./Root"), {
++  ssr: false,
++  loading: () => (
++    <div className="relative h-dvh w-full bg-ink">
++      <Loader label="Starting up…" />
++    </div>
++  ),
++});
+ 
+ export function ClientRoot() {
+   return <Root />;
+diff --git a/src/app/Root.tsx b/src/app/Root.tsx
+index c4b5c24..2476387 100644
+--- a/src/app/Root.tsx
++++ b/src/app/Root.tsx
+@@ -1,7 +1,7 @@
+ "use client";
+ 
+ import App from "@/App";
+-import { installMockApi } from "@/lib/mockServer";
++import { installMockApi } from "@/lib/mockApi";
+ 
+ // Answers the app's /api/seats, /api/bookings, … calls from the browser (see lib/mockServer.ts).
+ // This module is only ever loaded client-side (ssr: false in ClientRoot), before <App/> renders.
+diff --git a/src/components/BookingExperience.tsx b/src/components/BookingExperience.tsx
+index 7c58244..4e28b6c 100644
+--- a/src/components/BookingExperience.tsx
++++ b/src/components/BookingExperience.tsx
+@@ -11,10 +11,13 @@ import { Loader } from "./Loader";
+ import { Legend, SeatMap2D } from "./SeatMap2D";
+ import { ViewMenu } from "./ViewMenu";
+ import type { PresetName, ViewName } from "./three/CameraRig";
+-import { MODES, type SceneryMode } from "./three/scenery";
++import { MODES } from "./three/scenery";
+ 
+ const BusCanvas = dynamic(() => import("./three/BusCanvas"), { ssr: false });
+ 
++// The journey is always the green countryside now (the journey-category picker was removed).
++const SCENERY = "countryside" as const;
++
+ // Outside the bus (full-bus overview) camera angles — all reachable from the single "Camera View" menu.
+ const PRESETS: { id: PresetName; label: string; icon: string }[] = [
+   { id: "default", label: "3D view", icon: "🧊" },
+@@ -52,7 +55,6 @@ export function BookingExperience() {
+   const [view, setView] = useState<{ name: ViewName; n: number }>({ name: "front", n: 0 });
+   const [preset, setPreset] = useState<{ name: PresetName; n: number }>({ name: "default", n: 0 });
+   const [ghost, setGhost] = useState(true);
+-  const [scenery, setScenery] = useState<SceneryMode>("countryside");
+   const [muted, setMuted] = useState(false);
+   const [toast, setToast] = useState<{ msg: string; tone: "info" | "error" } | null>(null);
+   const [booking, setBooking] = useState(false);
+@@ -102,6 +104,26 @@ export function BookingExperience() {
+     }
+   }, [status, selected, layout, flash]);
+ 
++  // Seats the passenger can actually experience / book, in physical order (row by row, left to right).
++  const navSeats = useMemo(() => layout.seats.filter((s) => !status[s.label]), [layout, status]);
++  const navIndex = useMemo(() => navSeats.findIndex((s) => s.label === selected), [navSeats, selected]);
++  const selectedRef = useRef(selected);
++  const navSeatsRef = useRef(navSeats);
++  useEffect(() => {
++    selectedRef.current = selected;
++    navSeatsRef.current = navSeats;
++  });
++  /** dir 1 = next seat, -1 = previous seat. Returns false at the first / last seat. */
++  const navigate = useCallback((dir: 1 | -1) => {
++    const list = navSeatsRef.current;
++    const i = list.findIndex((s) => s.label === selectedRef.current);
++    const next = i < 0 ? undefined : list[i + dir];
++    if (!next) return false;
++    selectedRef.current = next.label;
++    setSelected(next.label);
++    return true;
++  }, []);
++
+   const onPick = useCallback(
+     (label: string) => {
+       const st = status[label];
+@@ -120,23 +142,30 @@ export function BookingExperience() {
+     // The bus is already moving on its own; entering a seat (a user gesture) just adds the ambient journey sound.
+     audio.current?.start();
+     audio.current?.setMuted(muted);
+-    audio.current?.setIntensity(MODES[scenery].speed / 26);
++    audio.current?.setIntensity(MODES[SCENERY].speed / 26);
+     audio.current?.setPlaying(true);
+   };
+   const exitSeat = () => {
+     setMode("overview");
+     audio.current?.setPlaying(false);
+   };
+-  const changeScenery = (s: SceneryMode) => {
+-    setScenery(s);
+-    audio.current?.setIntensity(MODES[s].speed / 26);
+-  };
+   const toggleMute = () => {
+     const m = !muted;
+     setMuted(m);
+     audio.current?.setMuted(m);
+   };
+ 
++  const inSeatMode = mode === "seat" && !!seat;
++  useEffect(() => {
++    if (!inSeatMode || booking) return;
++    const onKey = (e: KeyboardEvent) => {
++      if (e.key === "ArrowRight") navigate(1);
++      else if (e.key === "ArrowLeft") navigate(-1);
++    };
++    window.addEventListener("keydown", onKey);
++    return () => window.removeEventListener("keydown", onKey);
++  }, [inSeatMode, booking, navigate]);
++
+   const total = data?.stats.total ?? 0;
+   const free = data?.stats.available ?? 0;
+   const showCanvas = webgl && viewMode === "3d";
+@@ -156,9 +185,10 @@ export function BookingExperience() {
+             view={view}
+             preset={preset}
+             playing
+-            scenery={scenery}
++            scenery={SCENERY}
+             ghost={ghost}
+             onPick={onPick}
++            onNavigate={navigate}
+             onReady={() => setReady(true)}
+             onLost={() => {
+               setWebgl(false);
+@@ -304,23 +334,30 @@ export function BookingExperience() {
+               <div className="flex items-center justify-between gap-3">
+                 <div className="min-w-0">
+                   <p className="truncate text-[11px] font-semibold uppercase tracking-[0.2em] text-slate-400">Seat {seat.label} · {seat.short}</p>
+-                  <p className="text-xs text-slate-500">Drag to look around · pinch to zoom</p>
++                  <p className="text-xs text-slate-500">Swipe ← → to change seat · drag up/down to tilt · pinch to zoom</p>
+                 </div>
+               </div>
+ 
++              <div className="flex items-center gap-2" role="group" aria-label="Change seat">
++                <button className="btn btn-ghost btn-sm min-w-24" onClick={() => navigate(-1)} disabled={navIndex <= 0} aria-label="Previous seat">
++                  ‹ Prev
++                </button>
++                <p className="min-w-0 flex-1 text-center text-xs font-semibold text-slate-300">
++                  <span className="font-display text-lg text-white">{seat.label}</span>
++                  <span className="ml-2 text-slate-400">
++                    {navIndex + 1} / {navSeats.length}
++                  </span>
++                </p>
++                <button className="btn btn-ghost btn-sm min-w-24" onClick={() => navigate(1)} disabled={navIndex < 0 || navIndex >= navSeats.length - 1} aria-label="Next seat">
++                  Next ›
++                </button>
++              </div>
++
+               <ViewMenu options={VIEWS} active={view.name} onSelect={(id) => setView((c) => ({ name: id, n: c.n + 1 }))} placement="up" />
+ 
+               <button className="btn btn-gold w-full py-3.5" onClick={() => setBooking(true)}>
+                 Book Seat
+               </button>
+-
+-              <div className="no-scrollbar -mx-1 flex gap-2 overflow-x-auto px-1">
+-                {(Object.keys(MODES) as SceneryMode[]).map((k) => (
+-                  <button key={k} className="chip" data-active={scenery === k} onClick={() => changeScenery(k)}>
+-                    {MODES[k].label}
+-                  </button>
+-                ))}
+-              </div>
+             </div>
+           )}
+         </div>
+diff --git a/src/components/LandingClient.tsx b/src/components/LandingClient.tsx
+index 6a5ca88..1a8c0b5 100644
+--- a/src/components/LandingClient.tsx
++++ b/src/components/LandingClient.tsx
+@@ -12,6 +12,15 @@ const NO_BOOKED: string[] = [];
+ const NO_GENDERS: Record<string, Gender> = {};
+ const HeroCanvas = dynamic(() => import("./three/HeroCanvas"), { ssr: false });
+ 
++/** Warm the booking route + 3D chunk (shared three.js code is already cached by the hero) before the user taps. */
++let prefetched = false;
++function prefetchBooking() {
++  if (prefetched) return;
++  prefetched = true;
++  void import("./BookingExperience");
++  void import("./three/BusCanvas");
++}
++
+ function FallbackBus() {
+   return (
+     <div className="absolute inset-0 grid place-items-center opacity-90">
+@@ -30,7 +39,7 @@ function FallbackBus() {
+ }
+ 
+ export function LandingClient({ initial }: { initial: SeatsPayload | null }) {
+-  const { data } = useSeats(initial);
++  const { data } = useSeats(initial, 15000);
+   const router = useRouter();
+   const [ready, setReady] = useState(false);
+   const [gone, setGone] = useState(false);
+@@ -44,11 +53,15 @@ export function LandingClient({ initial }: { initial: SeatsPayload | null }) {
+   useEffect(() => {
+     if (!ready) return;
+     const id = setTimeout(() => setGone(true), 800);
+-    return () => clearTimeout(id);
++    // Once the hero is on screen and the browser is idle, quietly fetch the booking experience.
++    const w = window as Window & { requestIdleCallback?: (cb: () => void, o?: { timeout: number }) => number };
++    const idle = w.requestIdleCallback ? w.requestIdleCallback(prefetchBooking, { timeout: 4000 }) : window.setTimeout(prefetchBooking, 2500);
++    return () => {
++      clearTimeout(id);
++      if (!w.requestIdleCallback) clearTimeout(idle);
++    };
+   }, [ready]);
+ 
+-  const stats = data?.stats;
+-  const pct = stats && stats.total > 0 ? Math.round((stats.booked / stats.total) * 100) : 0;
+   const config = data?.config ?? DEFAULT_CONFIG;
+ 
+   return (
+@@ -59,7 +72,7 @@ export function LandingClient({ initial }: { initial: SeatsPayload | null }) {
+           {webgl ? (
+             <>
+               <HeroCanvas config={config} booked={data?.bookedSeats ?? NO_BOOKED} genders={data?.genders ?? NO_GENDERS} onReady={() => setReady(true)} />
+-              {!gone && <Loader fading={ready} label="Warming up the engine…" />}
++              {!gone && <Loader fading={ready} label={ready ? "Ready" : "Warming up the engine…"} />}
+             </>
+           ) : (
+             <FallbackBus />
+@@ -75,7 +88,7 @@ export function LandingClient({ initial }: { initial: SeatsPayload | null }) {
+               <p className="text-[10px] uppercase tracking-[0.28em] text-slate-300">Accounting Department</p>
+             </div>
+           </div>
+-          <Link href="/book" className="book-cta pointer-events-auto" aria-label="Book your seat">
++          <Link href="/book" className="book-cta pointer-events-auto" aria-label="Book your seat" onPointerEnter={prefetchBooking} onTouchStart={prefetchBooking} onFocus={prefetchBooking}>
+             <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+               <path d="M5 11V6a3 3 0 0 1 3-3h4a3 3 0 0 1 3 3v5" />
+               <path d="M3 11h14a2 2 0 0 1 2 2v3H5a2 2 0 0 1-2-2v-3Z" />
+@@ -100,37 +113,13 @@ export function LandingClient({ initial }: { initial: SeatsPayload | null }) {
+               Bangladeshi countryside rolls by — then reserve it in seconds.
+             </p>
+             <div className="pointer-events-auto mt-7 flex flex-wrap items-center gap-3">
+-              <Link href="/book" className="btn btn-gold px-7 py-4 text-base">
++              <Link href="/book" className="btn btn-gold px-7 py-4 text-base" onPointerEnter={prefetchBooking} onTouchStart={prefetchBooking} onFocus={prefetchBooking}>
+                 Explore Bus &amp; Book Seat
+                 <svg viewBox="0 0 20 20" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
+                   <path d="M4 10h12M11 5l5 5-5 5" />
+                 </svg>
+               </Link>
+             </div>
+-
+-            <div className="pointer-events-auto mt-8 grid max-w-md grid-cols-3 gap-2.5">
+-              {[
+-                ["Total seats", stats?.total, "text-white"],
+-                ["Booked", stats?.booked, "text-[#ff8a8a]"],
+-                ["Available", stats?.available, "text-[#5fd99a]"],
+-              ].map(([label, v, cls]) => (
+-                <div key={String(label)} className="glass rounded-2xl px-4 py-3">
+-                  <p className={`font-display text-3xl leading-none ${cls}`}>{v ?? "–"}</p>
+-                  <p className="mt-1.5 text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-400">{label as string}</p>
+-                </div>
+-              ))}
+-              <div className="glass col-span-3 rounded-2xl px-4 py-3">
+-                <div className="mb-2 flex items-center justify-between text-[11px] text-slate-300">
+-                  <span className="inline-flex items-center gap-1.5">
+-                    <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" /> Live seat status
+-                  </span>
+-                  <span>{pct}% reserved</span>
+-                </div>
+-                <div className="h-1.5 overflow-hidden rounded-full bg-white/10">
+-                  <div className="h-full rounded-full bg-gradient-to-r from-emerald-400 to-gold transition-all duration-700" style={{ width: `${pct}%` }} />
+-                </div>
+-              </div>
+-            </div>
+           </div>
+         </div>
+       </section>
+diff --git a/src/components/three/Bus.tsx b/src/components/three/Bus.tsx
+index cc62302..8302da2 100644
+--- a/src/components/three/Bus.tsx
++++ b/src/components/three/Bus.tsx
+@@ -2,8 +2,9 @@
+ 
+ import * as THREE from "three";
+ import { useFrame } from "@react-three/fiber";
+-import { useEffect, useMemo, useRef, type MutableRefObject } from "react";
++import { memo, useEffect, useMemo, useRef, type MutableRefObject } from "react";
+ import { CEIL_Y, DRIVER_SEAT_DZ, FLOOR_Y, PITCH, ROOF_TOP, WHEEL_DZ, WHEEL_R_RING, WHEEL_TILT, WHEEL_Y, driverX, type Layout } from "@/lib/layout";
++import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
+ import type { Motion } from "./scenery";
+ 
+ const WALL_T = 0.04;
+@@ -29,38 +30,104 @@ function extrude(shape: THREE.Shape, depth: number) {
+   return new THREE.ExtrudeGeometry(shape, { depth, bevelEnabled: false, curveSegments: 10 });
+ }
+ 
++/** Exact livery wording painted on BOTH sides of the coach (the ★ is drawn as a vector star so it never depends on a font glyph). */
++export const BUS_SIDE_BRANDING = "SATKHIRA GOVT COLLAGE ★ ACCOUNTING DEPARTMENT";
++
++function starPath(g: CanvasRenderingContext2D, cx: number, cy: number, R: number) {
++  const r = R * 0.4;
++  g.beginPath();
++  for (let i = 0; i < 10; i++) {
++    const rad = i % 2 === 0 ? R : r;
++    const a = -Math.PI / 2 + (i * Math.PI) / 5;
++    const x = cx + Math.cos(a) * rad;
++    const y = cy + Math.sin(a) * rad;
++    if (i === 0) g.moveTo(x, y);
++    else g.lineTo(x, y);
++  }
++  g.closePath();
++}
++
+ function sideTexture(length: number) {
+   const bandLen = length - 1.2;
+-  const w = 2048;
+-  const h = Math.max(48, Math.round((w * 0.62) / bandLen));
++  const w = 3072;
++  const h = Math.max(72, Math.round((w * 0.62) / bandLen));
+   const c = document.createElement("canvas");
+   c.width = w;
+   c.height = h;
+   const g = c.getContext("2d")!;
+   const grad = g.createLinearGradient(0, 0, w, 0);
+-  grad.addColorStop(0, "#0b4f40");
++  grad.addColorStop(0, "#0a4a3c");
+   grad.addColorStop(0.5, "#0f6a55");
+-  grad.addColorStop(1, "#0b4f40");
++  grad.addColorStop(1, "#0a4a3c");
+   g.fillStyle = grad;
+   g.fillRect(0, 0, w, h);
++  // gold rails
+   g.fillStyle = "#e3b95a";
+-  g.fillRect(0, 0, w, Math.max(2, h * 0.06));
+-  g.fillRect(0, h - Math.max(2, h * 0.06), w, Math.max(2, h * 0.06));
+-  const text = "KUAKATA TOUR 2026   ✦   ACCOUNTING DEPARTMENT";
+-  let fs = h * 0.5;
+-  g.font = `700 ${fs}px Georgia, 'Times New Roman', serif`;
+-  const m = g.measureText(text).width;
+-  if (m > w * 0.92) {
+-    fs *= (w * 0.92) / m;
+-    g.font = `700 ${fs}px Georgia, 'Times New Roman', serif`;
++  const rail = Math.max(2, h * 0.055);
++  g.fillRect(0, 0, w, rail);
++  g.fillRect(0, h - rail, w, rail);
++  g.fillStyle = "rgba(227,185,90,0.55)";
++  g.fillRect(0, rail * 2, w, Math.max(1, rail * 0.3));
++  g.fillRect(0, h - rail * 2 - Math.max(1, rail * 0.3), w, Math.max(1, rail * 0.3));
++
++  const [left, right] = BUS_SIDE_BRANDING.split("★").map((t) => t.trim());
++  let fs = h * 0.44;
++  const font = (px: number) => `800 ${px}px "Trebuchet MS", "Segoe UI", Roboto, Arial, Helvetica, sans-serif`;
++  const layout = (px: number) => {
++    g.font = font(px);
++    const track = px * 0.09;
++    const width = (t: string) => [...t].reduce((a, ch) => a + g.measureText(ch).width + track, -track);
++    const lw = width(left);
++    const rw = width(right);
++    const starW = px * 0.95;
++    const gap = px * 0.8;
++    return { track, lw, rw, starW, gap, total: lw + rw + starW + gap * 2 };
++  };
++  let L = layout(fs);
++  if (L.total > w * 0.94) {
++    fs *= (w * 0.94) / L.total;
++    L = layout(fs);
+   }
+-  g.textAlign = "center";
++  const drawText = (t: string, x0: number, y: number) => {
++    g.font = font(fs);
++    let x = x0;
++    for (const ch of t) {
++      g.fillText(ch, x, y);
++      x += g.measureText(ch).width + L.track;
++    }
++  };
++  g.textAlign = "left";
+   g.textBaseline = "middle";
+-  g.fillStyle = "#f7efd8";
+-  g.fillText(text, w / 2, h / 2 + fs * 0.04);
++  const y = h / 2 + fs * 0.03;
++  const x = (w - L.total) / 2;
++  // soft drop shadow for depth, then the crisp cream lettering
++  for (const pass of [0, 1]) {
++    let px = x;
++    g.save();
++    if (pass === 0) {
++      g.translate(fs * 0.04, fs * 0.05);
++      g.fillStyle = "rgba(0,0,0,0.45)";
++    } else {
++      g.fillStyle = "#fff6dc";
++    }
++    drawText(left, px, y);
++    px += L.lw + L.gap;
++    starPath(g, px + L.starW / 2, h / 2 + fs * 0.01, L.starW / 2);
++    if (pass === 1) g.fillStyle = "#ffd25a";
++    g.fill();
++    if (pass === 1) {
++      g.lineWidth = Math.max(1, fs * 0.035);
++      g.strokeStyle = "#b8862a";
++      g.stroke();
++      g.fillStyle = "#fff6dc";
++    }
++    px += L.starW + L.gap;
++    drawText(right, px, y);
++    g.restore();
++  }
+   const t = new THREE.CanvasTexture(c);
+   t.colorSpace = THREE.SRGBColorSpace;
+-  t.anisotropy = 4;
++  t.anisotropy = 8;
+   return t;
+ }
+ 
+@@ -81,46 +148,68 @@ function signTexture() {
+   return t;
+ }
+ 
++// Wheel parts are built once and shared by all six wheels (one geometry + material set, no per-wheel allocations).
++let _wheel: { tyre: THREE.BufferGeometry; rim: THREE.BufferGeometry; hub: THREE.BufferGeometry; tyreM: THREE.Material; rimM: THREE.Material; hubM: THREE.Material } | null = null;
++function wheelParts() {
++  if (_wheel) return _wheel;
++  const tyre = new THREE.CylinderGeometry(WHEEL_R, WHEEL_R, 0.3, 24);
++  tyre.rotateZ(Math.PI / 2);
++  const rim = new THREE.CylinderGeometry(0.3, 0.3, 0.3, 16);
++  rim.rotateZ(Math.PI / 2);
++  rim.translate(0.02, 0, 0);
++  // hub cap + 5 lug nuts merged into one geometry (outer face is +X; mirrored with scale on the left side)
++  const parts: THREE.BufferGeometry[] = [];
++  const cap = new THREE.CylinderGeometry(0.1, 0.1, 0.04, 10);
++  cap.rotateZ(Math.PI / 2);
++  cap.translate(0.16, 0, 0);
++  parts.push(cap);
++  for (let i = 0; i < 5; i++) {
++    const lug = new THREE.BoxGeometry(0.03, 0.05, 0.05);
++    lug.translate(0.165, Math.cos((i / 5) * Math.PI * 2) * 0.2, Math.sin((i / 5) * Math.PI * 2) * 0.2);
++    parts.push(lug);
++  }
++  const hub = mergeGeometries(parts)!;
++  parts.forEach((g) => g.dispose());
++  _wheel = {
++    tyre,
++    rim,
++    hub,
++    tyreM: new THREE.MeshStandardMaterial({ color: "#141416", roughness: 0.95 }),
++    rimM: new THREE.MeshStandardMaterial({ color: "#b9bec6", metalness: 0.8, roughness: 0.35 }),
++    hubM: new THREE.MeshStandardMaterial({ color: "#3a3d44", metalness: 0.6, roughness: 0.45 }),
++  };
++  return _wheel;
++}
++
+ function Wheel({ x, z, motion }: { x: number; z: number; motion: MutableRefObject<Motion> }) {
+   const spin = useRef<THREE.Group>(null);
++  const w = wheelParts();
+   useFrame((_, dt) => {
+-    if (spin.current && motion.current.v > 0.01) spin.current.rotation.x -= (motion.current.v / WHEEL_R) * dt;
++    if (spin.current && motion.current.v > 0.01) spin.current.rotation.x -= (motion.current.v / WHEEL_R) * Math.min(dt, 0.08);
+   });
+   const out = x > 0 ? 1 : -1;
+   return (
+     <group position={[x, WHEEL_R, z]}>
+-      <group ref={spin}>
+-        <mesh rotation={[0, 0, Math.PI / 2]}>
+-          <cylinderGeometry args={[WHEEL_R, WHEEL_R, 0.3, 24]} />
+-          <meshStandardMaterial color="#141416" roughness={0.95} />
+-        </mesh>
+-        <mesh rotation={[0, 0, Math.PI / 2]} position={[out * 0.02, 0, 0]}>
+-          <cylinderGeometry args={[0.3, 0.3, 0.3, 16]} />
+-          <meshStandardMaterial color="#b9bec6" metalness={0.8} roughness={0.35} />
+-        </mesh>
+-        <mesh rotation={[0, 0, Math.PI / 2]} position={[out * 0.16, 0, 0]}>
+-          <cylinderGeometry args={[0.1, 0.1, 0.04, 10]} />
+-          <meshStandardMaterial color="#555a62" metalness={0.7} roughness={0.4} />
+-        </mesh>
+-        {[0, 1, 2, 3, 4].map((i) => (
+-          <mesh key={i} position={[out * 0.165, Math.cos((i / 5) * Math.PI * 2) * 0.2, Math.sin((i / 5) * Math.PI * 2) * 0.2]}>
+-            <boxGeometry args={[0.03, 0.05, 0.05]} />
+-            <meshStandardMaterial color="#2a2d33" />
+-          </mesh>
+-        ))}
++      <group ref={spin} scale={[out, 1, 1]}>
++        <mesh geometry={w.tyre} material={w.tyreM} />
++        <mesh geometry={w.rim} material={w.rimM} />
++        <mesh geometry={w.hub} material={w.hubM} />
+       </group>
+     </group>
+   );
+ }
+ 
+-export function Bus({
++export const Bus = memo(function Bus({
+   layout,
+   motion,
+   ghost,
++  cabinLights = true,
+ }: {
+   layout: Layout;
+   motion: MutableRefObject<Motion>;
+   ghost: boolean;
++  /** Warm interior point lights. Skipped on the exterior-only hero shot (3 fewer lights in every fragment shader). */
++  cabinLights?: boolean;
+ }) {
+   const { dims } = layout;
+   const L = dims.length;
+@@ -206,6 +295,24 @@ export function Bus({
+     [geos, textures],
+   );
+ 
++  // Lit (not unlit) so the lettering shades with the scene; a little emissive keeps it legible on the shadowed side.
++  const brandMat = useMemo(
++    () =>
++      new THREE.MeshStandardMaterial({
++        map: textures.side,
++        emissiveMap: textures.side,
++        emissive: new THREE.Color("#ffffff"),
++        emissiveIntensity: 0.3,
++        roughness: 0.55,
++        metalness: 0.05,
++        polygonOffset: true,
++        polygonOffsetFactor: -2,
++        polygonOffsetUnits: -2,
++      }),
++    [textures],
++  );
++  useEffect(() => () => brandMat.dispose(), [brandMat]);
++
+   const roofMat = useRef<THREE.MeshStandardMaterial>(null);
+   useFrame(() => {
+     const target = ghost ? 0.13 : 1;
+@@ -259,9 +366,8 @@ export function Bus({
+ 
+       {/* ---------- Livery decals ---------- */}
+       {[1, -1].map((s) => (
+-        <mesh key={s} position={[(s * (W / 2 + 0.004)), FLOOR_Y + 0.33, 0]} rotation={[0, s * (Math.PI / 2), 0]}>
++        <mesh key={s} name={s > 0 ? "branding-right" : "branding-left"} position={[s * (W / 2 + 0.004), FLOOR_Y + 0.33, 0]} rotation={[0, s * (Math.PI / 2), 0]} material={brandMat}>
+           <planeGeometry args={[bandLen, 0.62]} />
+-          <meshBasicMaterial map={textures.side} toneMapped={false} />
+         </mesh>
+       ))}
+       <mesh position={[0, 3.2, -L / 2 - 0.004]} rotation={[0, Math.PI, 0]}>
+@@ -375,7 +481,7 @@ export function Bus({
+           <meshStandardMaterial color="#8f949b" roughness={0.6} />
+         </mesh>
+       ))}
+-      {lightZ.map((z) => (
++      {cabinLights && lightZ.map((z) => (
+         <pointLight key={z} position={[dims.aisleX, CEIL_Y - 0.3, z]} intensity={4.5} distance={7.5} decay={2} color="#fff0d2" />
+       ))}
+ 
+@@ -434,4 +540,4 @@ export function Bus({
+       </mesh>
+     </group>
+   );
+-}
++});
+diff --git a/src/components/three/BusCanvas.tsx b/src/components/three/BusCanvas.tsx
+index 536611f..c869d3f 100644
+--- a/src/components/three/BusCanvas.tsx
++++ b/src/components/three/BusCanvas.tsx
+@@ -3,6 +3,7 @@
+ import { Canvas } from "@react-three/fiber";
+ import { useEffect, useRef } from "react";
+ import { BusScene, type BusSceneProps } from "./BusScene";
++import { AdaptiveQuality, SceneReady, isCoarsePointer } from "./perf";
+ 
+ export default function BusCanvas(props: BusSceneProps & { onReady?: () => void; onLost?: () => void }) {
+   const { onReady, onLost, ...scene } = props;
+@@ -14,7 +15,9 @@ export default function BusCanvas(props: BusSceneProps & { onReady?: () => void;
+     };
+   }, []);
+   // The bus now keeps moving continuously, so keep the render cost sane on phones / tablets.
+-  const dpr: [number, number] = typeof window !== "undefined" && window.matchMedia("(pointer: coarse)").matches ? [1, 1.35] : [1, 1.75];
++  const coarse = isCoarsePointer();
++  const maxDpr = coarse ? 1.5 : 1.75;
++  const dpr: [number, number] = [1, maxDpr];
+   return (
+     <Canvas
+       shadows
+@@ -22,17 +25,18 @@ export default function BusCanvas(props: BusSceneProps & { onReady?: () => void;
+       dpr={dpr}
+       gl={{ antialias: true, powerPreference: "high-performance" }}
+       camera={{ fov: 42, near: 0.3, far: 1600, position: [9, 6, 12] }}
+-      style={{ touchAction: "none" }}
++      style={{ touchAction: "none", overscrollBehavior: "none" }}
+       onCreated={({ gl }) => {
+         gl.domElement.addEventListener("webglcontextlost", (e) => {
+           e.preventDefault();
+           // Ignore the context loss caused by our own unmount.
+           setTimeout(() => mounted.current && onLost?.(), 60);
+         });
+-        onReady?.();
+       }}
+     >
+       <BusScene {...scene} />
++      <AdaptiveQuality max={maxDpr} />
++      <SceneReady onReady={onReady} />
+     </Canvas>
+   );
+ }
+diff --git a/src/components/three/BusScene.tsx b/src/components/three/BusScene.tsx
+index 824b667..548bfc1 100644
+--- a/src/components/three/BusScene.tsx
++++ b/src/components/three/BusScene.tsx
+@@ -2,11 +2,12 @@
+ 
+ import * as THREE from "three";
+ import { useFrame, useThree } from "@react-three/fiber";
+-import { useEffect, useMemo, useRef } from "react";
++import { memo, useEffect, useMemo, useRef } from "react";
+ import { type Gender, type Layout, type SeatStatus } from "@/lib/layout";
+ import { Bus } from "./Bus";
+ import { CameraRig, type PresetName, type ViewName } from "./CameraRig";
+ import { Driver, Passengers } from "./People";
++import { isCoarsePointer } from "./perf";
+ import { Seats } from "./Seats";
+ import { Clouds, MODES, Scenery, Sky, Traffic, type Motion, type SceneryMode } from "./scenery";
+ 
+@@ -23,6 +24,8 @@ export interface BusSceneProps {
+   scenery: SceneryMode;
+   ghost: boolean;
+   onPick: (label: string) => void;
++  /** Swipe / arrow navigation between seats while experiencing a seat (1 = next, -1 = previous). */
++  onNavigate?: (dir: 1 | -1) => boolean;
+   /** Hero mode: no camera rig, no seat interaction. */
+   hero?: boolean;
+ }
+@@ -45,6 +48,8 @@ function Lights({ scenery, layoutKey, ghost }: { scenery: SceneryMode; layoutKey
+   const cfg = MODES[scenery];
+   const gl = useThree((s) => s.gl);
+   const dir = useMemo(() => new THREE.Vector3(...cfg.sunDir).normalize().multiplyScalar(45), [cfg]);
++  // 1024² is plenty for a 28 m shadow frustum on phones and quarters the fill cost of the shadow pass
++  const shadowRes = useMemo(() => (isCoarsePointer() ? 1024 : 2048), []);
+   useEffect(() => {
+     gl.shadowMap.autoUpdate = false;
+     gl.shadowMap.needsUpdate = true;
+@@ -65,7 +70,7 @@ function Lights({ scenery, layoutKey, ghost }: { scenery: SceneryMode; layoutKey
+         intensity={cfg.sunIntensity}
+         color={cfg.sunColor}
+         castShadow
+-        shadow-mapSize={[2048, 2048]}
++        shadow-mapSize={[shadowRes, shadowRes]}
+         shadow-camera-left={-14}
+         shadow-camera-right={14}
+         shadow-camera-top={14}
+@@ -79,7 +84,7 @@ function Lights({ scenery, layoutKey, ghost }: { scenery: SceneryMode; layoutKey
+   );
+ }
+ 
+-export function BusScene(p: BusSceneProps) {
++export const BusScene = memo(function BusScene(p: BusSceneProps) {
+   const motion = useRef<Motion>({ offset: 0, own: 0, v: 0, playing: false });
+   const cfg = MODES[p.scenery];
+   const seat = useMemo(() => p.layout.seats.find((s) => s.label === p.selected) ?? null, [p.layout, p.selected]);
+@@ -92,7 +97,7 @@ export function BusScene(p: BusSceneProps) {
+         .join(","),
+     [p.genders],
+   );
+-  const layoutKey = `${p.layout.seats.length}-${p.layout.dims.length.toFixed(2)}-${p.layout.dims.width.toFixed(2)}-${peopleKey}-${inSeat ? p.selected : ""}`;
++  const layoutKey = `${p.layout.seats.length}-${p.layout.dims.length.toFixed(2)}-${p.layout.dims.width.toFixed(2)}-${peopleKey}`;
+   const showLabels = !p.hero && !inSeat;
+ 
+   return (
+@@ -104,7 +109,7 @@ export function BusScene(p: BusSceneProps) {
+       <Clouds mode={p.scenery} motion={motion} />
+       <Scenery key={p.scenery} mode={p.scenery} motion={motion} />
+       <Traffic key={`t-${p.scenery}`} mode={p.scenery} motion={motion} />
+-      <Bus layout={p.layout} motion={motion} ghost={p.ghost && !inSeat} />
++      <Bus layout={p.layout} motion={motion} ghost={p.ghost && !inSeat} cabinLights={!p.hero} />
+       <Passengers layout={p.layout} genders={p.genders} hideAheadOf={inSeat ? p.selected : null} />
+       <Driver layout={p.layout} motion={motion} />
+       <Seats
+@@ -115,7 +120,7 @@ export function BusScene(p: BusSceneProps) {
+         showLabels={showLabels}
+         onPick={p.onPick}
+       />
+-      {!p.hero && <CameraRig dims={p.layout.dims} seat={seat} mode={p.mode} view={p.view} preset={p.preset} />}
++      {!p.hero && <CameraRig dims={p.layout.dims} seat={seat} mode={p.mode} view={p.view} preset={p.preset} onNavigate={p.onNavigate} />}
+     </>
+   );
+-}
++});
+diff --git a/src/components/three/CameraRig.tsx b/src/components/three/CameraRig.tsx
+index 2368f25..fb8aa06 100644
+--- a/src/components/three/CameraRig.tsx
++++ b/src/components/three/CameraRig.tsx
+@@ -16,6 +16,13 @@ interface Pose {
+   fov: number;
+ }
+ 
++interface Base {
++  pos: THREE.Vector3;
++  yaw: number;
++  pitch: number;
++  fov: number;
++}
++
+ interface Tween {
+   t: number;
+   dur: number;
+@@ -65,33 +72,70 @@ export function presetFor(name: PresetName, dims: BusDims, aspect: number) {
+   return { pos, target };
+ }
+ 
++/** Critically damped spring (Unity-style SmoothDamp). Keeps velocity when the target moves, so re-targeting never jerks. */
++function smoothDamp(cur: number, target: number, vel: number[], i: number, smoothTime: number, dt: number) {
++  const omega = 2 / Math.max(0.0001, smoothTime);
++  const x = omega * dt;
++  const e = 1 / (1 + x + 0.48 * x * x + 0.235 * x * x * x);
++  const change = cur - target;
++  const temp = (vel[i] + omega * change) * dt;
++  vel[i] = (vel[i] - omega * temp) * e;
++  return target + (change + temp) * e;
++}
++
++const SWIPE_DIST = 56; // px — a deliberate swipe
++const SWIPE_FLICK_DIST = 26; // px — a quick flick
++const SWIPE_FLICK_SPEED = 0.5; // px / ms
++const NAV_COOLDOWN = 380; // ms between two seat changes
++
+ export function CameraRig({
+   dims,
+   seat,
+   mode,
+   view,
+   preset,
++  onNavigate,
+ }: {
+   dims: BusDims;
+   seat: SeatDef | null;
+   mode: "overview" | "seat";
+   view: { name: ViewName; n: number };
+   preset: { name: PresetName; n: number };
++  /** Swipe / drag / arrow request to move to the next (1) or previous (-1) seat. Returns false at either end. */
++  onNavigate?: (dir: 1 | -1) => boolean;
+ }) {
+   const { camera, gl, size } = useThree();
+   const cam = camera as THREE.PerspectiveCamera;
+   const [orbit, setOrbit] = useState(true);
+   const ctrl = useRef<ComponentRef<typeof OrbitControls>>(null);
++  const navRef = useRef(onNavigate);
++  navRef.current = onNavigate;
+   const st = useRef({
+-    yaw: 0,
+-    pitch: 0,
+-    fov: 72,
+-    baseFov: 72,
+     tween: null as Tween | null,
+     saved: null as { pos: THREE.Vector3; target: THREE.Vector3 } | null,
+     target: V(0, 1.8, 0),
+     inFp: false,
+     first: true,
++    // seat follow camera (smoothed towards `base`)
++    follow: false,
++    base: { pos: V(0, 0, 0), yaw: 0, pitch: 0, fov: 72 } as Base,
++    cx: 0,
++    cy: 0,
++    cz: 0,
++    cyaw: 0,
++    cpitch: 0,
++    cfov: 72,
++    lift: 0,
++    liftCur: 0,
++    navTotal: 1,
++    vel: [0, 0, 0, 0, 0, 0, 0, 0],
++    // user adjustments
++    userPitch: 0,
++    zoom: 0,
++    drag: 0,
++    dragGoal: 0,
++    lastView: -1,
++    lastNav: 0,
+   });
+   const aspect = size.width / Math.max(1, size.height);
+   const aspectRef = useRef(aspect);
+@@ -128,7 +172,7 @@ export function CameraRig({
+     // eslint-disable-next-line react-hooks/exhaustive-deps
+   }, [preset.n]);
+ 
+-  // Seat first-person / return to overview
++  // Seat first-person / seat-to-seat glide / return to overview
+   useEffect(() => {
+     const s = st.current;
+     if (mode === "seat" && seat) {
+@@ -139,30 +183,73 @@ export function CameraRig({
+           target: ctrl.current ? ctrl.current.target.clone() : s.target.clone(),
+         };
+         s.inFp = true;
++        s.follow = false;
++        s.userPitch = 0;
++        s.zoom = 0;
++        s.drag = 0;
++        s.dragGoal = 0;
+         setOrbit(false);
+       }
+       const portrait = aspectRef.current < 1;
+-      s.baseFov = portrait ? 92 : 72;
++      const baseFov = portrait ? 92 : 72;
+       const eye = V(seat.x, FLOOR_Y + EYE_H, seat.z + 0.02);
+       let pose: Pose;
+-      if (view.name === "left") pose = { pos: eye, yaw: Math.PI / 2, pitch: -0.04, fov: s.baseFov };
+-      else if (view.name === "right") pose = { pos: eye, yaw: -Math.PI / 2, pitch: -0.04, fov: s.baseFov };
++      if (view.name === "left") pose = { pos: eye, yaw: Math.PI / 2, pitch: -0.04, fov: baseFov };
++      else if (view.name === "right") pose = { pos: eye, yaw: -Math.PI / 2, pitch: -0.04, fov: baseFov };
+       else if (view.name === "interior")
+         pose = {
+           pos: V(dims.aisleX, FLOOR_Y + 1.5, Math.max(-dims.length / 2 + 1.5, seat.z - 1.4)),
+           yaw: Math.PI,
+           pitch: -0.14,
+-          fov: s.baseFov + 8,
++          fov: baseFov + 8,
+         };
+-      else pose = { pos: eye, yaw: 0, pitch: -0.02, fov: s.baseFov };
++      else pose = { pos: eye, yaw: 0, pitch: -0.02, fov: baseFov };
+       cam.near = 0.12;
+-      startTween(pose, first ? 1.5 : 0.85, () => {
+-        s.yaw = pose.yaw;
+-        s.pitch = pose.pitch;
+-        s.fov = pose.fov;
+-      });
++      if (s.lastView !== view.n) {
++        s.userPitch = 0; // a new view from the menu starts level
++        s.lastView = view.n;
++      }
++
++      if (first) {
++        startTween(pose, 1.5, () => {
++          s.cx = pose.pos.x;
++          s.cy = pose.pos.y;
++          s.cz = pose.pos.z;
++          s.cyaw = pose.yaw;
++          s.cpitch = pose.pitch;
++          s.cfov = pose.fov;
++          s.liftCur = 0;
++          s.vel.fill(0);
++          s.base = { pos: pose.pos.clone(), yaw: pose.yaw, pitch: pose.pitch, fov: pose.fov };
++          s.follow = true;
++        });
++        s.base = { pos: pose.pos.clone(), yaw: pose.yaw, pitch: pose.pitch, fov: pose.fov };
++      } else {
++        if (!s.follow) {
++          // interrupted the entry tween: continue from wherever the camera currently is
++          const e = new THREE.Euler().setFromQuaternion(cam.quaternion, "YXZ");
++          s.cx = cam.position.x;
++          s.cy = cam.position.y;
++          s.cz = cam.position.z;
++          s.cyaw = e.y;
++          s.cpitch = e.x;
++          s.cfov = cam.fov;
++          s.liftCur = 0;
++          s.vel.fill(0);
++          s.tween = null;
++          s.follow = true;
++        }
++        const yaw = s.cyaw + wrap(pose.yaw - s.cyaw); // shortest way round
++        s.base = { pos: pose.pos.clone(), yaw, pitch: pose.pitch, fov: pose.fov };
++        const dist = Math.hypot(pose.pos.x - s.cx, pose.pos.z - s.cz);
++        s.navTotal = Math.max(0.001, dist);
++        // rise over the passengers' heads while crossing between seats
++        s.lift = dist < 0.15 ? 0 : Math.min(0.5, 0.2 + dist * 0.3);
++      }
+     } else if (s.inFp) {
+       s.inFp = false;
++      s.follow = false;
++      s.dragGoal = 0;
+       const sv = s.saved ?? { pos: V(8, 6, 11), target: V(0, 1.8, 0) };
+       s.target.copy(sv.target);
+       cam.near = 0.3;
+@@ -171,16 +258,30 @@ export function CameraRig({
+     // eslint-disable-next-line react-hooks/exhaustive-deps
+   }, [mode, view.n, seat?.label]);
+ 
+-  // Look-around input (drag / pinch / wheel) while in a seat
++  // Seat-mode input: horizontal swipe / mouse drag = previous / next seat, vertical drag = tilt, pinch / wheel = zoom
+   useEffect(() => {
+     if (mode !== "seat") return;
+     const el = gl.domElement;
++    const s = st.current;
+     const pts = new Map<number, { x: number; y: number }>();
+     let pinch = 0;
+-    const s = st.current;
++    let g: { id: number; sx: number; sy: number; ly: number; t0: number; axis: "h" | "v" | "pinch" | null } | null = null;
++
++    const tryNavigate = (dir: 1 | -1) => {
++      const now = performance.now();
++      if (s.tween || now - s.lastNav < NAV_COOLDOWN) return false;
++      const moved = navRef.current?.(dir) ?? false;
++      if (moved) s.lastNav = now;
++      return moved;
++    };
++
+     const down = (e: PointerEvent) => {
++      if (e.pointerType === "mouse" && e.button !== 0) return;
+       pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+-      if (pts.size === 2) {
++      if (pts.size === 1) g = { id: e.pointerId, sx: e.clientX, sy: e.clientY, ly: e.clientY, t0: performance.now(), axis: null };
++      else if (g) {
++        g.axis = "pinch";
++        s.dragGoal = 0;
+         const [a, b] = [...pts.values()];
+         pinch = Math.hypot(a.x - b.x, a.y - b.y);
+       }
+@@ -190,36 +291,79 @@ export function CameraRig({
+     };
+     const move = (e: PointerEvent) => {
+       const p = pts.get(e.pointerId);
+-      if (!p || s.tween) return;
+-      const dx = e.clientX - p.x;
+-      const dy = e.clientY - p.y;
++      if (!p || !g || s.tween) return;
+       p.x = e.clientX;
+       p.y = e.clientY;
+-      if (pts.size === 1) {
+-        const k = 0.0042 * (s.fov / 72);
+-        s.yaw += dx * k;
+-        s.pitch = THREE.MathUtils.clamp(s.pitch + dy * k, -1.25, 1.25);
+-      } else if (pts.size === 2) {
+-        const [a, b] = [...pts.values()];
+-        const d = Math.hypot(a.x - b.x, a.y - b.y);
+-        s.fov = THREE.MathUtils.clamp(s.fov - (d - pinch) * 0.12, 42, 110);
+-        pinch = d;
++      if (g.axis === "pinch") {
++        if (pts.size >= 2) {
++          const [a, b] = [...pts.values()];
++          const d = Math.hypot(a.x - b.x, a.y - b.y);
++          s.zoom = THREE.MathUtils.clamp(s.zoom - (d - pinch) * 0.12, -40, 40);
++          pinch = d;
++        }
++        return;
++      }
++      if (e.pointerId !== g.id) return;
++      const dx = e.clientX - g.sx;
++      const dy = e.clientY - g.sy;
++      if (!g.axis && Math.hypot(dx, dy) > 8) g.axis = Math.abs(dx) > Math.abs(dy) * 1.15 ? "h" : "v";
++      if (g.axis === "h") {
++        s.dragGoal = THREE.MathUtils.clamp(dx * 0.0022, -0.3, 0.3);
++      } else if (g.axis === "v") {
++        s.userPitch = THREE.MathUtils.clamp(s.userPitch + (e.clientY - g.ly) * 0.0035, -0.6, 0.6);
+       }
++      g.ly = e.clientY;
+     };
+     const up = (e: PointerEvent) => {
+-      pts.delete(e.pointerId);
+-      pinch = 0;
++      const had = pts.delete(e.pointerId);
++      if (pts.size < 2) pinch = 0;
++      if (!had || !g || e.pointerId !== g.id) {
++        if (pts.size === 0) g = null;
++        return;
++      }
++      const gest = g;
++      g = null;
++      s.dragGoal = 0;
++      if (gest.axis !== "h" || e.type === "pointercancel") return;
++      const dx = e.clientX - gest.sx;
++      const dt = Math.max(1, performance.now() - gest.t0);
++      const speed = Math.abs(dx) / dt;
++      if (Math.abs(dx) >= SWIPE_DIST || (Math.abs(dx) >= SWIPE_FLICK_DIST && speed >= SWIPE_FLICK_SPEED)) {
++        tryNavigate(dx < 0 ? 1 : -1); // swipe left -> next seat, swipe right -> previous seat
++      }
+     };
++
++    // Trackpad two-finger swipes / horizontal wheels: exactly one seat per physical gesture
++    let wheelAcc = 0;
++    let wheelLocked = false;
++    let wheelTimer: ReturnType<typeof setTimeout> | undefined;
+     const wheel = (e: WheelEvent) => {
+       e.preventDefault();
+-      s.fov = THREE.MathUtils.clamp(s.fov + e.deltaY * 0.04, 42, 110);
++      if (Math.abs(e.deltaX) > Math.abs(e.deltaY)) {
++        clearTimeout(wheelTimer);
++        wheelTimer = setTimeout(() => {
++          wheelAcc = 0;
++          wheelLocked = false;
++        }, 160);
++        if (wheelLocked) return;
++        wheelAcc += e.deltaX;
++        if (Math.abs(wheelAcc) > 70) {
++          tryNavigate(wheelAcc > 0 ? 1 : -1);
++          wheelLocked = true;
++        }
++      } else {
++        s.zoom = THREE.MathUtils.clamp(s.zoom + e.deltaY * 0.04, -40, 40);
++      }
+     };
++
+     el.addEventListener("pointerdown", down);
+     el.addEventListener("pointermove", move);
+     el.addEventListener("pointerup", up);
+     el.addEventListener("pointercancel", up);
+     el.addEventListener("wheel", wheel, { passive: false });
+     return () => {
++      clearTimeout(wheelTimer);
++      s.dragGoal = 0;
+       el.removeEventListener("pointerdown", down);
+       el.removeEventListener("pointermove", move);
+       el.removeEventListener("pointerup", up);
+@@ -245,10 +389,25 @@ export function CameraRig({
+         s.tween = null;
+         tw.onDone?.();
+       }
+-    } else if (s.inFp) {
+-      cam.rotation.set(s.pitch, s.yaw, 0, "YXZ");
+-      if (Math.abs(cam.fov - s.fov) > 0.01) {
+-        cam.fov = s.fov;
++    } else if (s.inFp && s.follow) {
++      const b = s.base;
++      const v = s.vel;
++      const T = 0.34;
++      s.cx = smoothDamp(s.cx, b.pos.x, v, 0, T, dt);
++      s.cz = smoothDamp(s.cz, b.pos.z, v, 1, T, dt);
++      s.cy = smoothDamp(s.cy, b.pos.y, v, 2, T, dt);
++      s.cyaw = smoothDamp(s.cyaw, b.yaw, v, 3, T, dt);
++      s.cpitch = smoothDamp(s.cpitch, THREE.MathUtils.clamp(b.pitch + s.userPitch, -1.25, 1.25), v, 4, T * 0.6, dt);
++      s.cfov = smoothDamp(s.cfov, THREE.MathUtils.clamp(b.fov + s.zoom, 42, 110), v, 5, T * 0.6, dt);
++      s.drag = smoothDamp(s.drag, s.dragGoal, v, 6, 0.1, dt);
++      // arc up over the seats while travelling, settle back at the destination
++      const rem = Math.hypot(b.pos.x - s.cx, b.pos.z - s.cz);
++      const p = THREE.MathUtils.clamp(1 - rem / s.navTotal, 0, 1);
++      s.liftCur = smoothDamp(s.liftCur, s.lift * Math.sin(Math.PI * p), v, 7, 0.12, dt);
++      cam.position.set(s.cx, s.cy + s.liftCur, s.cz);
++      cam.rotation.set(s.cpitch, s.cyaw + s.drag, 0, "YXZ");
++      if (Math.abs(cam.fov - s.cfov) > 0.01) {
++        cam.fov = s.cfov;
+         cam.updateProjectionMatrix();
+       }
+     }
+diff --git a/src/components/three/HeroCanvas.tsx b/src/components/three/HeroCanvas.tsx
+index e167552..6dcd7fd 100644
+--- a/src/components/three/HeroCanvas.tsx
++++ b/src/components/three/HeroCanvas.tsx
+@@ -5,6 +5,7 @@ import { OrbitControls } from "@react-three/drei";
+ import { useEffect, useMemo, useRef, useState } from "react";
+ import { buildLayout, type BusConfig, type Gender, type SeatStatus } from "@/lib/layout";
+ import { BusScene } from "./BusScene";
++import { AdaptiveQuality, SceneReady, isCoarsePointer } from "./perf";
+ 
+ export default function HeroCanvas({
+   config,
+@@ -33,6 +34,7 @@ export default function HeroCanvas({
+     io.observe(el);
+     return () => io.disconnect();
+   }, []);
++  const heroDpr = isCoarsePointer() ? 1.35 : 1.5;
+   const portrait = typeof window !== "undefined" && window.innerWidth < 768;
+   const d = Math.max(layout.dims.length * 1.15, 13) * (portrait ? 1.9 : 1);
+   return (
+@@ -41,10 +43,9 @@ export default function HeroCanvas({
+         shadows
+         flat
+         frameloop={visible ? "always" : "never"}
+-        dpr={[1, 1.5]}
++        dpr={[1, heroDpr]}
+         gl={{ antialias: true, powerPreference: "high-performance" }}
+         camera={{ fov: 38, near: 0.3, far: 1600, position: [d * 0.62, d * 0.3, -d * 0.82] }}
+-        onCreated={() => onReady?.()}
+       >
+         <BusScene
+           hero
+@@ -60,6 +61,8 @@ export default function HeroCanvas({
+           ghost={false}
+           onPick={() => {}}
+         />
++        <AdaptiveQuality max={heroDpr} />
++        <SceneReady onReady={onReady} />
+         <OrbitControls
+           target={[0, 1.7, 0]}
+           autoRotate
+diff --git a/src/components/three/People.tsx b/src/components/three/People.tsx
+index b04d06c..bbf36e5 100644
+--- a/src/components/three/People.tsx
++++ b/src/components/three/People.tsx
+@@ -11,18 +11,27 @@ const easeOutBack = (t: number) => {
+   return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
+ };
+ 
+-/** One seated passenger. Pops in when the seat gets booked. */
+-function Passenger({ seat, gender }: { seat: SeatDef; gender: Gender }) {
++/** One seated passenger. Pops in when the seat gets booked; eases out of the way when it would block the camera. */
++function Passenger({ seat, gender, hidden }: { seat: SeatDef; gender: Gender; hidden: boolean }) {
+   const group = useRef<THREE.Group>(null);
+   const t = useRef(0);
++  const vis = useRef(hidden ? 0 : 1);
+   const geo = useMemo(() => passengerGeometry(gender, variantOf(seat.label)), [gender, seat.label]);
+   const mat = peopleMaterial();
+   useFrame((_, dt) => {
+     const g = group.current;
+-    if (!g || t.current >= 1) return;
+-    t.current = Math.min(1, t.current + Math.min(dt, 0.05) / 0.45);
+-    const s = Math.max(0.001, easeOutBack(t.current));
++    if (!g) return;
++    const goal = hidden ? 0 : 1;
++    if (t.current >= 1 && vis.current === goal) return; // settled: nothing to do this frame
++    const step = Math.min(dt, 0.05);
++    if (t.current < 1) t.current = Math.min(1, t.current + step / 0.45);
++    if (vis.current !== goal) {
++      const d = step / 0.28;
++      vis.current = goal > vis.current ? Math.min(goal, vis.current + d) : Math.max(goal, vis.current - d);
++    }
++    const s = Math.max(0.001, easeOutBack(t.current) * vis.current);
+     g.scale.setScalar(s);
++    g.visible = s > 0.004;
+   });
+   return (
+     <group ref={group} position={[seat.x, FLOOR_Y, seat.z]} scale={0.001} userData={{ seat: seat.label, gender }}>
+@@ -62,8 +71,8 @@ export function Passengers({
+     <group>
+       {layout.seats.map((s) => {
+         const g = genders[s.label];
+-        if (!g || s.label === hidden) return null;
+-        return <Passenger key={`${s.label}:${g}`} seat={s} gender={g} />;
++        if (!g) return null;
++        return <Passenger key={`${s.label}:${g}`} seat={s} gender={g} hidden={s.label === hidden} />;
+       })}
+     </group>
+   );
+diff --git a/src/components/three/Seats.tsx b/src/components/three/Seats.tsx
+index 22c2fe6..e555103 100644
+--- a/src/components/three/Seats.tsx
++++ b/src/components/three/Seats.tsx
+@@ -2,7 +2,7 @@
+ 
+ import * as THREE from "three";
+ import { useFrame, type ThreeEvent } from "@react-three/fiber";
+-import { useMemo, useRef, useState } from "react";
++import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+ import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
+ import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
+ import { FLOOR_Y, STATUS_COLORS, type Layout, type SeatDef, type SeatStatus, type SeatVisual } from "@/lib/layout";
+@@ -66,33 +66,62 @@ function seatMats() {
+   return m;
+ }
+ 
+-const labelMats = new Map<string, THREE.MeshBasicMaterial>();
+-function labelMat(label: string) {
+-  let m = labelMats.get(label);
+-  if (m) return m;
++/* ------------------------------ label atlas ------------------------------ */
++// All 45 seat numbers share ONE canvas texture and ONE merged geometry (1 draw call instead of 45 meshes + 45 canvases).
++const ATLAS_COLS = 8;
++const CELL = 128;
++
++function buildLabels(seats: SeatDef[]) {
++  const rows = Math.max(1, Math.ceil(seats.length / ATLAS_COLS));
+   const c = document.createElement("canvas");
+-  c.width = 128;
+-  c.height = 128;
++  c.width = ATLAS_COLS * CELL;
++  c.height = rows * CELL;
+   const g = c.getContext("2d")!;
+-  g.font = "800 70px system-ui, Arial, sans-serif";
+   g.textAlign = "center";
+   g.textBaseline = "middle";
+-  const size = label.length > 3 ? 54 : label.length > 2 ? 62 : 72;
+-  g.font = `800 ${size}px system-ui, Arial, sans-serif`;
+-  g.lineWidth = 9;
+-  g.strokeStyle = "rgba(0,0,0,0.55)";
+-  g.strokeText(label, 64, 68);
+-  g.fillStyle = "#ffffff";
+-  g.fillText(label, 64, 68);
+-  const t = new THREE.CanvasTexture(c);
+-  t.colorSpace = THREE.SRGBColorSpace;
+-  m = new THREE.MeshBasicMaterial({ map: t, transparent: true, depthWrite: false, toneMapped: false });
+-  labelMats.set(label, m);
+-  return m;
++  const parts: THREE.BufferGeometry[] = [];
++  seats.forEach((seat, i) => {
++    const col = i % ATLAS_COLS;
++    const row = Math.floor(i / ATLAS_COLS);
++    const size = seat.label.length > 3 ? 54 : seat.label.length > 2 ? 62 : 72;
++    g.font = `800 ${size}px system-ui, Arial, sans-serif`;
++    g.lineWidth = 9;
++    g.strokeStyle = "rgba(0,0,0,0.55)";
++    g.strokeText(seat.label, col * CELL + 64, row * CELL + 68);
++    g.fillStyle = "#ffffff";
++    g.fillText(seat.label, col * CELL + 64, row * CELL + 68);
++    const q = new THREE.PlaneGeometry(0.27, 0.27);
++    const uv = q.attributes.uv;
++    for (let k = 0; k < uv.count; k++) {
++      uv.setXY(k, (col + uv.getX(k)) / ATLAS_COLS, 1 - (row + 1) / rows + uv.getY(k) / rows);
++    }
++    q.rotateX(-Math.PI / 2);
++    q.translate(seat.x, FLOOR_Y + 0.486, seat.z - 0.02);
++    parts.push(q);
++  });
++  const geometry = mergeGeometries(parts)!;
++  parts.forEach((q) => q.dispose());
++  const map = new THREE.CanvasTexture(c);
++  map.colorSpace = THREE.SRGBColorSpace;
++  map.anisotropy = 4;
++  const material = new THREE.MeshBasicMaterial({ map, transparent: true, depthWrite: false, toneMapped: false });
++  return { geometry, material, map };
+ }
+ 
+-let _labelGeo: THREE.PlaneGeometry | null = null;
+-let _hitGeo: THREE.BoxGeometry | null = null;
++function SeatLabels({ seats }: { seats: SeatDef[] }) {
++  const labels = useMemo(() => buildLabels(seats), [seats]);
++  useEffect(
++    () => () => {
++      labels.geometry.dispose();
++      labels.map.dispose();
++      labels.material.dispose();
++    },
++    [labels],
++  );
++  return <mesh geometry={labels.geometry} material={labels.material} renderOrder={3} frustumCulled={false} />;
++}
++
++const HIT_GEO = new THREE.BoxGeometry(0.46, 1.3, 0.72);
+ const hitMat = new THREE.MeshBasicMaterial({ visible: false });
+ 
+ export interface SeatsProps {
+@@ -104,66 +133,22 @@ export interface SeatsProps {
+   onPick: (label: string) => void;
+ }
+ 
+-function SeatItem({
+-  seat,
+-  visual,
+-  hovered,
+-  interactive,
+-  showLabel,
+-  setHover,
+-  onPick,
+-}: {
+-  seat: SeatDef;
+-  visual: SeatVisual;
+-  hovered: boolean;
+-  interactive: boolean;
+-  showLabel: boolean;
+-  setHover: (l: string | null) => void;
+-  onPick: (l: string) => void;
+-}) {
+-  const g = seatGeos();
+-  const m = seatMats();
+-  if (!_labelGeo) _labelGeo = new THREE.PlaneGeometry(0.27, 0.27);
+-  if (!_hitGeo) _hitGeo = new THREE.BoxGeometry(0.46, 1.3, 0.72);
+-  const mat = hovered && interactive ? m[`${visual}-hover`] : m[visual];
+-  return (
+-    <group
+-      position={[seat.x, FLOOR_Y, seat.z]}
+-      onClick={
+-        interactive
+-          ? (e: ThreeEvent<MouseEvent>) => {
+-              e.stopPropagation();
+-              if (e.delta > 8) return;
+-              onPick(seat.label);
+-            }
+-          : undefined
+-      }
+-      onPointerOver={
+-        interactive
+-          ? (e: ThreeEvent<PointerEvent>) => {
+-              e.stopPropagation();
+-              setHover(seat.label);
+-              document.body.style.cursor = "pointer";
+-            }
+-          : undefined
+-      }
+-      onPointerOut={
+-        interactive
+-          ? () => {
+-              setHover(null);
+-              document.body.style.cursor = "";
+-            }
+-          : undefined
+-      }
+-    >
+-      <mesh geometry={g.body} material={mat} castShadow receiveShadow />
+-      <mesh geometry={g.frame} material={m.frame} receiveShadow />
+-      {showLabel && (
+-        <mesh geometry={_labelGeo} material={labelMat(seat.label)} position={[0, 0.486, -0.02]} rotation={[-Math.PI / 2, 0, 0]} renderOrder={3} />
+-      )}
+-      {interactive && <mesh geometry={_hitGeo} material={hitMat} position={[0, 0.65, 0.04]} />}
+-    </group>
+-  );
++/** One InstancedMesh per look (status / hover). Capacity is fixed; only `count` + matrices change. */
++function SeatGroup({ geo, mat, seats, capacity, shadows }: { geo: THREE.BufferGeometry; mat: THREE.Material; seats: SeatDef[]; capacity: number; shadows: boolean }) {
++  const ref = useRef<THREE.InstancedMesh>(null);
++  useLayoutEffect(() => {
++    const m = ref.current;
++    if (!m) return;
++    const o = new THREE.Object3D();
++    seats.forEach((seat, i) => {
++      o.position.set(seat.x, FLOOR_Y, seat.z);
++      o.updateMatrix();
++      m.setMatrixAt(i, o.matrix);
++    });
++    m.count = seats.length;
++    m.instanceMatrix.needsUpdate = true;
++  }, [seats]);
++  return <instancedMesh ref={ref} args={[geo, mat, capacity]} castShadow={shadows} receiveShadow frustumCulled={false} visible={seats.length > 0} />;
+ }
+ 
+ function Marker({ seat }: { seat: SeatDef }) {
+@@ -181,24 +166,60 @@ function Marker({ seat }: { seat: SeatDef }) {
+   );
+ }
+ 
+-export function Seats({ layout, status, selected, interactive, showLabels, onPick }: SeatsProps) {
++export const Seats = memo(function Seats({ layout, status, selected, interactive, showLabels, onPick }: SeatsProps) {
+   const [hover, setHover] = useState<string | null>(null);
+-  const selSeat = useMemo(() => layout.seats.find((s) => s.label === selected) ?? null, [layout, selected]);
++  const g = seatGeos();
++  const m = seatMats();
++  const selSeat = useMemo(() => layout.seats.find((x) => x.label === selected) ?? null, [layout, selected]);
++
++  const groups = useMemo(() => {
++    const map = new Map<string, SeatDef[]>();
++    for (const seat of layout.seats) {
++      const visual: SeatVisual = seat.label === selected ? "selected" : (status[seat.label] ?? "available");
++      const key = interactive && hover === seat.label ? `${visual}-hover` : visual;
++      const arr = map.get(key);
++      if (arr) arr.push(seat);
++      else map.set(key, [seat]);
++    }
++    return map;
++  }, [layout, status, selected, hover, interactive]);
++
++  // every key that can ever occur is rendered (empty ones are hidden) so instanced meshes are never re-created
++  const keys = useMemo(() => Object.keys(STATUS_COLORS).flatMap((k) => [k, `${k}-hover`]), []);
++  const cap = layout.seats.length;
+   return (
+     <group>
+-      {layout.seats.map((s) => (
+-        <SeatItem
+-          key={s.key}
+-          seat={s}
+-          visual={s.label === selected ? "selected" : (status[s.label] ?? "available")}
+-          hovered={hover === s.label}
+-          interactive={interactive}
+-          showLabel={showLabels}
+-          setHover={setHover}
+-          onPick={onPick}
+-        />
++      {keys.map((k) => (
++        <SeatGroup key={k} geo={g.body} mat={m[k]} seats={groups.get(k) ?? EMPTY} capacity={cap} shadows />
+       ))}
++      <SeatGroup key="frame" geo={g.frame} mat={m.frame} seats={layout.seats} capacity={cap} shadows={false} />
++      {showLabels && <SeatLabels seats={layout.seats} />}
++      {interactive &&
++        layout.seats.map((seat) => (
++          <mesh
++            key={seat.key}
++            geometry={HIT_GEO}
++            material={hitMat}
++            position={[seat.x, FLOOR_Y + 0.65, seat.z + 0.04]}
++            onClick={(e: ThreeEvent<MouseEvent>) => {
++              e.stopPropagation();
++              if (e.delta > 8) return;
++              onPick(seat.label);
++            }}
++            onPointerOver={(e: ThreeEvent<PointerEvent>) => {
++              e.stopPropagation();
++              setHover(seat.label);
++              document.body.style.cursor = "pointer";
++            }}
++            onPointerOut={() => {
++              setHover((h) => (h === seat.label ? null : h));
++              document.body.style.cursor = "";
++            }}
++          />
++        ))}
+       {selSeat && interactive && <Marker seat={selSeat} />}
+     </group>
+   );
+-}
++});
++
++const EMPTY: SeatDef[] = [];
+diff --git a/src/components/three/perf.tsx b/src/components/three/perf.tsx
+new file mode 100644
+index 0000000..1890c62
+--- /dev/null
++++ b/src/components/three/perf.tsx
+@@ -0,0 +1,83 @@
++"use client";
++
++import * as THREE from "three";
++import { useFrame, useThree } from "@react-three/fiber";
++import { useEffect, useRef } from "react";
++
++/** True on phones / tablets (coarse primary pointer) — used to pick cheaper shadow and pixel-ratio budgets. */
++export function isCoarsePointer() {
++  return typeof window !== "undefined" && window.matchMedia("(pointer: coarse)").matches;
++}
++
++/**
++ * Fires `onReady` only once the scene's shaders are compiled (in parallel via KHR_parallel_shader_compile where
++ * available) and two real frames have been presented — so the loading screen never lifts onto a half-built scene.
++ */
++export function SceneReady({ onReady }: { onReady?: () => void }) {
++  const { gl, scene, camera } = useThree();
++  const cb = useRef(onReady);
++  useEffect(() => {
++    cb.current = onReady;
++  });
++  useEffect(() => {
++    let cancelled = false;
++    let fired = false;
++    let raf = 0;
++    const fire = () => {
++      if (cancelled || fired) return;
++      fired = true;
++      cb.current?.();
++    };
++    const guard = setTimeout(fire, 7000); // never trap the user behind the loader
++    const r = gl as THREE.WebGLRenderer;
++    const compiled = r.compileAsync ? r.compileAsync(scene, camera).catch(() => undefined) : Promise.resolve();
++    void compiled.then(() => {
++      let n = 0;
++      const tick = () => {
++        if (cancelled) return;
++        if (++n >= 2) fire();
++        else raf = requestAnimationFrame(tick);
++      };
++      raf = requestAnimationFrame(tick);
++    });
++    return () => {
++      cancelled = true;
++      clearTimeout(guard);
++      cancelAnimationFrame(raf);
++    };
++  }, [gl, scene, camera]);
++  return null;
++}
++
++/**
++ * Keeps the frame rate smooth on weak GPUs: drops the render resolution a notch when the average FPS falls
++ * under ~38 and climbs back when there is headroom. Ignores the start-up warm-up and background-tab gaps.
++ */
++export function AdaptiveQuality({ min = 0.75, max }: { min?: number; max: number }) {
++  const setDpr = useThree((s) => s.setDpr);
++  const s = useRef({ acc: 0, n: 0, cur: max, good: 0, warm: 0 });
++  useFrame((_, dt) => {
++    const q = s.current;
++    if (dt > 0.5) return;
++    q.warm += dt;
++    if (q.warm < 3) return;
++    q.acc += dt;
++    q.n++;
++    if (q.acc < 1.5) return;
++    const fps = q.n / q.acc;
++    q.acc = 0;
++    q.n = 0;
++    if (fps < 38 && q.cur > min) {
++      q.cur = Math.max(min, q.cur - 0.25);
++      q.good = 0;
++      setDpr(q.cur);
++    } else if (fps > 57 && q.cur < max) {
++      if (++q.good >= 3) {
++        q.cur = Math.min(max, q.cur + 0.25);
++        q.good = 0;
++        setDpr(q.cur);
++      }
++    } else q.good = 0;
++  });
++  return null;
++}
+diff --git a/src/lib/mockApi.ts b/src/lib/mockApi.ts
+new file mode 100644
+index 0000000..6cf80a7
+--- /dev/null
++++ b/src/lib/mockApi.ts
+@@ -0,0 +1,31 @@
++/**
++ * Tiny fetch bridge. It only decides whether a request is an `/api/...` call; the actual (zod-powered) mock
++ * server is imported on first use, in parallel with the 3D chunks, instead of blocking the first paint.
++ */
++let installed = false;
++let impl: Promise<typeof import("./mockServer")> | null = null;
++
++export function loadMockServer() {
++  return (impl ??= import("./mockServer"));
++}
++
++export function installMockApi() {
++  if (installed || typeof window === "undefined") return;
++  installed = true;
++  const realFetch = window.fetch.bind(window);
++  window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
++    const raw = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
++    let path: string;
++    try {
++      path = new URL(raw, window.location.href).pathname;
++      if (!raw.startsWith("/api/") && !path.includes("/api/")) return realFetch(input, init);
++      path = path.slice(path.indexOf("/api/"));
++    } catch {
++      return realFetch(input, init);
++    }
++    const mod = await loadMockServer();
++    return mod.mockFetch(input, init, path);
++  };
++  // start fetching the mock server right away so the first /api/seats call does not wait for it
++  void loadMockServer();
++}
+diff --git a/src/lib/mockServer.ts b/src/lib/mockServer.ts
+index de9b357..101b975 100644
+--- a/src/lib/mockServer.ts
++++ b/src/lib/mockServer.ts
+@@ -446,47 +446,32 @@ function handle(method: string, path: string, body: unknown): { status: number;
+ 
+ /* ------------------------------ fetch bridge ------------------------------ */
+ 
+-let installed = false;
+-
+-export function installMockApi() {
+-  if (installed || typeof window === "undefined") return;
+-  installed = true;
+-  const realFetch = window.fetch.bind(window);
+-  window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+-    const raw = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+-    let path = raw;
++/** Answers one intercepted `/api/...` request (installed lazily by ./mockApi so zod stays out of the first-paint bundle). */
++export async function mockFetch(input: RequestInfo | URL, init: RequestInit | undefined, path: string): Promise<Response> {
++  const method = (init?.method ?? (typeof input !== "string" && !(input instanceof URL) ? input.method : "GET")).toUpperCase();
++  let body: unknown = undefined;
++  if (init?.body && typeof init.body === "string") {
+     try {
+-      path = new URL(raw, window.location.href).pathname;
+-      if (!raw.startsWith("/api/") && !path.includes("/api/")) return realFetch(input, init);
+-      path = path.slice(path.indexOf("/api/"));
++      body = JSON.parse(init.body);
+     } catch {
+-      return realFetch(input, init);
++      body = undefined;
+     }
+-    const method = (init?.method ?? (typeof input !== "string" && !(input instanceof URL) ? input.method : "GET")).toUpperCase();
+-    let body: unknown = undefined;
+-    if (init?.body && typeof init.body === "string") {
+-      try {
+-        body = JSON.parse(init.body);
+-      } catch {
+-        body = undefined;
+-      }
+-    }
+-    let res: { status: number; body: Json };
+-    try {
+-      res = handle(method, path, body);
+-    } catch (e) {
+-      if (e instanceof ApiError) res = { status: e.status, body: { error: e.message, code: e.code } };
+-      else if (e instanceof ZodError) {
+-        const fields = zodFields(e);
+-        res = { status: 400, body: { error: Object.values(fields)[0] ?? "Invalid input", code: "validation", fields } };
+-      } else {
+-        console.error(e);
+-        res = { status: 500, body: { error: "Something went wrong. Please try again.", code: "server" } };
+-      }
++  }
++  let res: { status: number; body: Json };
++  try {
++    res = handle(method, path, body);
++  } catch (e) {
++    if (e instanceof ApiError) res = { status: e.status, body: { error: e.message, code: e.code } };
++    else if (e instanceof ZodError) {
++      const fields = zodFields(e);
++      res = { status: 400, body: { error: Object.values(fields)[0] ?? "Invalid input", code: "validation", fields } };
++    } else {
++      console.error(e);
++      res = { status: 500, body: { error: "Something went wrong. Please try again.", code: "server" } };
+     }
+-    return new Response(JSON.stringify(res.body), {
+-      status: res.status,
+-      headers: { "Content-Type": "application/json", "Cache-Control": "no-store" },
+-    });
+-  };
++  }
++  return new Response(JSON.stringify(res.body), {
++    status: res.status,
++    headers: { "Content-Type": "application/json", "Cache-Control": "no-store" },
++  });
+ }
+-- 
+2.39.5
+

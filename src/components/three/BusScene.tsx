@@ -2,11 +2,12 @@
 
 import * as THREE from "three";
 import { useFrame, useThree } from "@react-three/fiber";
-import { useEffect, useMemo, useRef } from "react";
+import { memo, useEffect, useMemo, useRef } from "react";
 import { type Gender, type Layout, type SeatStatus } from "@/lib/layout";
 import { Bus } from "./Bus";
 import { CameraRig, type PresetName, type ViewName } from "./CameraRig";
 import { Driver, Passengers } from "./People";
+import { isCoarsePointer } from "./perf";
 import { Seats } from "./Seats";
 import { Clouds, MODES, Scenery, Sky, Traffic, type Motion, type SceneryMode } from "./scenery";
 
@@ -23,6 +24,8 @@ export interface BusSceneProps {
   scenery: SceneryMode;
   ghost: boolean;
   onPick: (label: string) => void;
+  /** Swipe / arrow navigation between seats while experiencing a seat (1 = next, -1 = previous). */
+  onNavigate?: (dir: 1 | -1) => boolean;
   /** Hero mode: no camera rig, no seat interaction. */
   hero?: boolean;
 }
@@ -45,6 +48,8 @@ function Lights({ scenery, layoutKey, ghost }: { scenery: SceneryMode; layoutKey
   const cfg = MODES[scenery];
   const gl = useThree((s) => s.gl);
   const dir = useMemo(() => new THREE.Vector3(...cfg.sunDir).normalize().multiplyScalar(45), [cfg]);
+  // 1024² is plenty for a 28 m shadow frustum on phones and quarters the fill cost of the shadow pass
+  const shadowRes = useMemo(() => (isCoarsePointer() ? 1024 : 2048), []);
   useEffect(() => {
     gl.shadowMap.autoUpdate = false;
     gl.shadowMap.needsUpdate = true;
@@ -65,7 +70,7 @@ function Lights({ scenery, layoutKey, ghost }: { scenery: SceneryMode; layoutKey
         intensity={cfg.sunIntensity}
         color={cfg.sunColor}
         castShadow
-        shadow-mapSize={[2048, 2048]}
+        shadow-mapSize={[shadowRes, shadowRes]}
         shadow-camera-left={-14}
         shadow-camera-right={14}
         shadow-camera-top={14}
@@ -79,7 +84,7 @@ function Lights({ scenery, layoutKey, ghost }: { scenery: SceneryMode; layoutKey
   );
 }
 
-export function BusScene(p: BusSceneProps) {
+export const BusScene = memo(function BusScene(p: BusSceneProps) {
   const motion = useRef<Motion>({ offset: 0, own: 0, v: 0, playing: false });
   const cfg = MODES[p.scenery];
   const seat = useMemo(() => p.layout.seats.find((s) => s.label === p.selected) ?? null, [p.layout, p.selected]);
@@ -92,7 +97,7 @@ export function BusScene(p: BusSceneProps) {
         .join(","),
     [p.genders],
   );
-  const layoutKey = `${p.layout.seats.length}-${p.layout.dims.length.toFixed(2)}-${p.layout.dims.width.toFixed(2)}-${peopleKey}-${inSeat ? p.selected : ""}`;
+  const layoutKey = `${p.layout.seats.length}-${p.layout.dims.length.toFixed(2)}-${p.layout.dims.width.toFixed(2)}-${peopleKey}`;
   const showLabels = !p.hero && !inSeat;
 
   return (
@@ -104,7 +109,7 @@ export function BusScene(p: BusSceneProps) {
       <Clouds mode={p.scenery} motion={motion} />
       <Scenery key={p.scenery} mode={p.scenery} motion={motion} />
       <Traffic key={`t-${p.scenery}`} mode={p.scenery} motion={motion} />
-      <Bus layout={p.layout} motion={motion} ghost={p.ghost && !inSeat} />
+      <Bus layout={p.layout} motion={motion} ghost={p.ghost && !inSeat} cabinLights={!p.hero} />
       <Passengers layout={p.layout} genders={p.genders} hideAheadOf={inSeat ? p.selected : null} />
       <Driver layout={p.layout} motion={motion} />
       <Seats
@@ -115,7 +120,7 @@ export function BusScene(p: BusSceneProps) {
         showLabels={showLabels}
         onPick={p.onPick}
       />
-      {!p.hero && <CameraRig dims={p.layout.dims} seat={seat} mode={p.mode} view={p.view} preset={p.preset} />}
+      {!p.hero && <CameraRig dims={p.layout.dims} seat={seat} mode={p.mode} view={p.view} preset={p.preset} onNavigate={p.onNavigate} />}
     </>
   );
-}
+});

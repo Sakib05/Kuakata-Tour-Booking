@@ -5,6 +5,7 @@ import { OrbitControls } from "@react-three/drei";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { buildLayout, type BusConfig, type Gender, type SeatStatus } from "@/lib/layout";
 import { BusScene } from "./BusScene";
+import { AdaptiveQuality, SceneReady, isCoarsePointer } from "./perf";
 
 export default function HeroCanvas({
   config,
@@ -33,6 +34,7 @@ export default function HeroCanvas({
     io.observe(el);
     return () => io.disconnect();
   }, []);
+  const heroDpr = isCoarsePointer() ? 1.35 : 1.5;
   const portrait = typeof window !== "undefined" && window.innerWidth < 768;
   const d = Math.max(layout.dims.length * 1.15, 13) * (portrait ? 1.9 : 1);
   return (
@@ -41,10 +43,9 @@ export default function HeroCanvas({
         shadows
         flat
         frameloop={visible ? "always" : "never"}
-        dpr={[1, 1.5]}
+        dpr={[1, heroDpr]}
         gl={{ antialias: true, powerPreference: "high-performance" }}
         camera={{ fov: 38, near: 0.3, far: 1600, position: [d * 0.62, d * 0.3, -d * 0.82] }}
-        onCreated={() => onReady?.()}
       >
         <BusScene
           hero
@@ -60,6 +61,8 @@ export default function HeroCanvas({
           ghost={false}
           onPick={() => {}}
         />
+        <AdaptiveQuality max={heroDpr} />
+        <SceneReady onReady={onReady} />
         <OrbitControls
           target={[0, 1.7, 0]}
           autoRotate
