@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { ACADEMIC_YEARS, type SeatDef } from "@/lib/layout";
+import { ACADEMIC_YEARS, type Gender, type SeatDef } from "@/lib/layout";
+import { GenderPicker } from "./GenderPicker";
 
 export function BookingModal({
   seat,
@@ -14,7 +15,13 @@ export function BookingModal({
   onSuccess: (reference: string) => void;
   onConflict: () => void;
 }) {
-  const [form, setForm] = useState({ studentName: "", rollNumber: "", academicYear: "", phone: "" });
+  const [form, setForm] = useState<{ studentName: string; rollNumber: string; academicYear: string; gender: Gender | ""; phone: string }>({
+    studentName: "",
+    rollNumber: "",
+    academicYear: "",
+    gender: "",
+    phone: "",
+  });
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
@@ -35,6 +42,7 @@ export function BookingModal({
     if (form.studentName.trim().length < 2) er.studentName = "Enter your full name";
     if (!/^[A-Za-z0-9\-_/\s]{1,20}$/.test(form.rollNumber.trim())) er.rollNumber = "Enter a valid roll number";
     if (!form.academicYear) er.academicYear = "Select your academic year";
+    if (!form.gender) er.gender = "Select the passenger's gender";
     if (form.phone.trim() && !/^\+?[0-9][0-9\s-]{6,17}$/.test(form.phone.trim())) er.phone = "Enter a valid phone number";
     setErrors(er);
     return Object.keys(er).length === 0;
@@ -116,6 +124,7 @@ export function BookingModal({
               {errors.academicYear && <p className="mt-1 text-xs text-red-300">{errors.academicYear}</p>}
             </div>
           </div>
+          <GenderPicker value={form.gender} onChange={(g) => setForm((f) => ({ ...f, gender: g }))} error={errors.gender} id="bg" />
           <div>
             <label className="label" htmlFor="bp">
               Phone number <span className="font-normal normal-case tracking-normal text-slate-500">(optional)</span>

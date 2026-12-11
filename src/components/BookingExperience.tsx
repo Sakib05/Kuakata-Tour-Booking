@@ -1,11 +1,9 @@
 "use client";
 
-import dynamic from "next/dynamic";
-import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { dynamic, Link, useRouter } from "@/lib/nav";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { JourneyAudio } from "@/lib/audio";
-import { buildLayout, DEFAULT_CONFIG, type SeatStatus } from "@/lib/layout";
+import { buildLayout, DEFAULT_CONFIG, type Gender, type SeatStatus } from "@/lib/layout";
 import { useSeats } from "@/lib/useSeats";
 import { hasWebGL } from "@/lib/webgl";
 import { BookingModal } from "./BookingModal";
@@ -32,11 +30,14 @@ const VIEWS: { id: ViewName; label: string }[] = [
   { id: "interior", label: "Interior" },
 ];
 
+const NO_GENDERS: Record<string, Gender> = {};
+
 export function BookingExperience() {
   const router = useRouter();
   const { data, refresh } = useSeats(null, 5000);
   const config = data?.config ?? DEFAULT_CONFIG;
   const booked = data?.bookedSeats;
+  const genders = data?.genders ?? NO_GENDERS;
   const layout = useMemo(() => buildLayout(config), [config]);
 
   const [webgl, setWebgl] = useState(true);
@@ -156,6 +157,7 @@ export function BookingExperience() {
           <BusCanvas
             layout={layout}
             status={status}
+            genders={genders}
             selected={selected}
             mode={inSeat ? "seat" : "overview"}
             view={view}
@@ -179,7 +181,7 @@ export function BookingExperience() {
               3D graphics are not available on this device, so here is the 2D seat map. Booking works exactly the same.
             </p>
           )}
-          <SeatMap2D config={config} booked={booked ?? []} selected={selected} onPick={onPick} />
+          <SeatMap2D config={config} booked={booked ?? []} genders={genders} selected={selected} onPick={onPick} />
         </div>
       )}
 

@@ -3,16 +3,18 @@
 import { Canvas } from "@react-three/fiber";
 import { OrbitControls } from "@react-three/drei";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { buildLayout, type BusConfig, type SeatStatus } from "@/lib/layout";
+import { buildLayout, type BusConfig, type Gender, type SeatStatus } from "@/lib/layout";
 import { BusScene } from "./BusScene";
 
 export default function HeroCanvas({
   config,
   booked,
+  genders,
   onReady,
 }: {
   config: BusConfig;
   booked: string[];
+  genders: Record<string, Gender>;
   onReady?: () => void;
 }) {
   const layout = useMemo(() => buildLayout(config), [config]);
@@ -48,6 +50,7 @@ export default function HeroCanvas({
           hero
           layout={layout}
           status={status}
+          genders={genders}
           selected={null}
           mode="overview"
           view={{ name: "front", n: 0 }}

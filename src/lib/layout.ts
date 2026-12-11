@@ -14,6 +14,23 @@ export const CEIL_Y = 3.0;
 export const ROOF_TOP = 3.4;
 export const EYE_H = 1.3;
 
+/** Driver's cab geometry, shared by the bus shell and the driver character. */
+export const DRIVER_SEAT_DZ = 1.55; // seat centre, distance behind the front wall
+export const WHEEL_DZ = 1.12; // steering wheel centre, distance behind the front wall
+export const WHEEL_Y = 1.02; // steering wheel centre, height above floor
+export const WHEEL_TILT = -0.95;
+export const WHEEL_R_RING = 0.19;
+
+export function driverX(dims: { rightEdge: number }) {
+  return Math.min(0.62, dims.rightEdge - 0.35);
+}
+
+/** The coach carries exactly this many passengers (driver excluded). */
+export const PASSENGER_SEATS = 45;
+
+export type Gender = "male" | "female";
+export const GENDERS: Gender[] = ["male", "female"];
+
 export type Numbering = "row-letter" | "sequential";
 
 export interface BusConfig {
@@ -35,11 +52,13 @@ export const DEFAULT_CONFIG: BusConfig = {
   busNumber: "To be announced",
   busType: "AC Luxury Coach",
   departure: "To be announced",
+  // 10 rows x (2 + 2) + a 5-seat back bench = exactly 45 passenger seats.
+  // The driver's seat is NOT part of this layout.
   rows: 10,
   leftSeats: 2,
   rightSeats: 2,
-  backRowSeats: 0,
-  numbering: "row-letter",
+  backRowSeats: 5,
+  numbering: "sequential",
   allowMultiple: false,
   blockedSeats: [],
 };

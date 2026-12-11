@@ -17,7 +17,9 @@ export function useSeats(initial: SeatsPayload | null = null, intervalMs = 6000)
         if (!prev) return next;
         // Keep object identity stable when nothing changed (avoids rebuilding the 3D bus).
         const sameConfig = JSON.stringify(prev.config) === JSON.stringify(next.config);
-        const sameBooked = prev.bookedSeats.join(",") === next.bookedSeats.join(",");
+        const sameBooked =
+          prev.bookedSeats.join(",") === next.bookedSeats.join(",") &&
+          JSON.stringify(prev.genders) === JSON.stringify(next.genders);
         if (sameConfig && sameBooked) return prev;
         return { ...next, config: sameConfig ? prev.config : next.config };
       });

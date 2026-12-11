@@ -3,15 +3,18 @@
 import * as THREE from "three";
 import { useFrame, useThree } from "@react-three/fiber";
 import { useEffect, useMemo, useRef } from "react";
-import { type Layout, type SeatStatus } from "@/lib/layout";
+import { type Gender, type Layout, type SeatStatus } from "@/lib/layout";
 import { Bus } from "./Bus";
 import { CameraRig, type PresetName, type ViewName } from "./CameraRig";
+import { Driver, Passengers } from "./People";
 import { Seats } from "./Seats";
 import { Clouds, MODES, Scenery, Sky, Traffic, type Motion, type SceneryMode } from "./scenery";
 
 export interface BusSceneProps {
   layout: Layout;
   status: Record<string, SeatStatus>;
+  /** seat label -> passenger gender for every booked seat (drives the 3D passengers). */
+  genders: Record<string, Gender>;
   selected: string | null;
   mode: "overview" | "seat";
   view: { name: ViewName; n: number };
@@ -45,8 +48,13 @@ function Lights({ scenery, layoutKey, ghost }: { scenery: SceneryMode; layoutKey
   useEffect(() => {
     gl.shadowMap.autoUpdate = false;
     gl.shadowMap.needsUpdate = true;
+    // second pass once the passengers' pop-in animation has settled
     const id = setTimeout(() => (gl.shadowMap.needsUpdate = true), 120);
-    return () => clearTimeout(id);
+    const id2 = setTimeout(() => (gl.shadowMap.needsUpdate = true), 650);
+    return () => {
+      clearTimeout(id);
+      clearTimeout(id2);
+    };
   }, [gl, scenery, layoutKey, ghost]);
   return (
     <>
@@ -76,7 +84,15 @@ export function BusScene(p: BusSceneProps) {
   const cfg = MODES[p.scenery];
   const seat = useMemo(() => p.layout.seats.find((s) => s.label === p.selected) ?? null, [p.layout, p.selected]);
   const inSeat = p.mode === "seat";
-  const layoutKey = `${p.layout.seats.length}-${p.layout.dims.length.toFixed(2)}-${p.layout.dims.width.toFixed(2)}`;
+  const peopleKey = useMemo(
+    () =>
+      Object.entries(p.genders)
+        .map(([l, g]) => `${l}${g[0]}`)
+        .sort()
+        .join(","),
+    [p.genders],
+  );
+  const layoutKey = `${p.layout.seats.length}-${p.layout.dims.length.toFixed(2)}-${p.layout.dims.width.toFixed(2)}-${peopleKey}-${inSeat ? p.selected : ""}`;
   const showLabels = !p.hero && !inSeat;
 
   return (
@@ -89,6 +105,8 @@ export function BusScene(p: BusSceneProps) {
       <Scenery key={p.scenery} mode={p.scenery} motion={motion} />
       <Traffic key={`t-${p.scenery}`} mode={p.scenery} motion={motion} />
       <Bus layout={p.layout} motion={motion} ghost={p.ghost && !inSeat} />
+      <Passengers layout={p.layout} genders={p.genders} hideAheadOf={inSeat ? p.selected : null} />
+      <Driver layout={p.layout} motion={motion} />
       <Seats
         layout={p.layout}
         status={p.status}

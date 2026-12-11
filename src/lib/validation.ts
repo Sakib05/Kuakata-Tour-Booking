@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { ACADEMIC_YEARS } from "@/lib/layout";
+import { ACADEMIC_YEARS, PASSENGER_SEATS, buildLayout } from "@/lib/layout";
 
 const clean = (s: string) => s.replace(/\s+/g, " ").trim();
 
@@ -26,6 +26,7 @@ export const bookingInputSchema = z.object({
         .regex(/^[A-Z0-9\-_/]+$/, "Roll number may only contain letters, digits, - _ /"),
     ),
   academicYear: z.enum(ACADEMIC_YEARS, { message: "Select a valid academic year" }),
+  gender: z.enum(["male", "female"], { message: "Select passenger gender" }),
   phone: z
     .string()
     .optional()
@@ -57,4 +58,10 @@ export const configSchema = z
   .refine((c) => c.backRowSeats <= c.leftSeats + c.rightSeats + 1, {
     message: "Back row can have at most (left + right + 1) seats",
     path: ["backRowSeats"],
+  })
+  // The coach must always carry exactly 45 passenger seats (driver excluded).
+  // 3D bus, 2D seat map and booking form are all built from this one layout.
+  .refine((c) => buildLayout({ ...(c as Parameters<typeof buildLayout>[0]) }).seats.length === PASSENGER_SEATS, {
+    message: `This layout must contain exactly ${PASSENGER_SEATS} passenger seats`,
+    path: ["rows"],
   });

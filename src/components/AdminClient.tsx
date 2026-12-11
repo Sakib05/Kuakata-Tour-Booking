@@ -1,7 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { ACADEMIC_YEARS, buildLayout, DEFAULT_CONFIG, type BusConfig } from "@/lib/layout";
+import { ACADEMIC_YEARS, buildLayout, DEFAULT_CONFIG, type BusConfig, type Gender } from "@/lib/layout";
+import { downloadExport } from "@/lib/mockServer";
+import { GenderPicker } from "./GenderPicker";
 import { Legend, SeatMap2D } from "./SeatMap2D";
 
 interface AdminBooking {
@@ -11,9 +13,11 @@ interface AdminBooking {
   studentName: string;
   rollNumber: string;
   academicYear: string;
+  gender: Gender;
   phone: string | null;
   createdAt: string;
 }
+type StudentForm = { studentName: string; rollNumber: string; academicYear: string; gender: Gender | ""; phone: string };
 interface AdminData {
   config: BusConfig;
   stats: { total: number; booked: number; available: number; blocked: number; cancelled: number };
@@ -189,8 +193,8 @@ function StudentFields({
   v,
   set,
 }: {
-  v: { studentName: string; rollNumber: string; academicYear: string; phone: string };
-  set: (k: "studentName" | "rollNumber" | "academicYear" | "phone", val: string) => void;
+  v: StudentForm;
+  set: (k: "studentName" | "rollNumber" | "academicYear" | "gender" | "phone", val: string) => void;
 }) {
   return (
     <div className="space-y-3">
@@ -213,6 +217,7 @@ function StudentFields({
           </select>
         </div>
       </div>
+      <GenderPicker value={v.gender} onChange={(g) => set("gender", g)} id="adm-gender" />
       <div>
         <label className="label">Phone (optional)</label>
         <input className="field" value={v.phone} onChange={(e) => set("phone", e.target.value)} maxLength={18} inputMode="tel" />
@@ -233,7 +238,7 @@ function useAvailable(data: AdminData) {
 function ManualReserve({ data, seat, onClose, reload, note }: { data: AdminData; seat?: string; onClose: () => void; reload: () => void; note: Note }) {
   const available = useAvailable(data);
   const [seatLabel, setSeatLabel] = useState(seat ?? available[0]?.label ?? "");
-  const [f, setF] = useState({ studentName: "", rollNumber: "", academicYear: "", phone: "" });
+  const [f, setF] = useState<StudentForm>({ studentName: "", rollNumber: "", academicYear: "", gender: "", phone: "" });
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   return (
@@ -307,7 +312,7 @@ function ChangeSeat({ data, booking, onClose, reload, note }: { data: AdminData;
 }
 
 function EditBooking({ booking, onClose, reload, note }: { booking: AdminBooking; onClose: () => void; reload: () => void; note: Note }) {
-  const [f, setF] = useState({ studentName: booking.studentName, rollNumber: booking.rollNumber, academicYear: booking.academicYear, phone: booking.phone ?? "" });
+  const [f, setF] = useState<StudentForm>({ studentName: booking.studentName, rollNumber: booking.rollNumber, academicYear: booking.academicYear, gender: booking.gender, phone: booking.phone ?? "" });
   const [err, setErr] = useState("");
   return (
     <Modal title={`Edit details — seat ${booking.seatLabel}`} onClose={onClose}>
@@ -368,9 +373,9 @@ function BookingsTab({ data, reload, note }: { data: AdminData; reload: () => vo
           <button className="btn btn-gold" onClick={() => setModal({ type: "manual" })}>
             + Manual reserve
           </button>
-          <a className="btn btn-ghost" href="/api/admin/export" download>
+          <button className="btn btn-ghost" onClick={downloadExport}>
             ⬇ Export CSV
-          </a>
+          </button>
         </div>
       </div>
 
@@ -379,10 +384,10 @@ function BookingsTab({ data, reload, note }: { data: AdminData; reload: () => vo
       </p>
 
       <div className="glass mt-2 overflow-x-auto rounded-2xl">
-        <table className="w-full min-w-[760px] text-left text-sm">
+        <table className="w-full min-w-[860px] text-left text-sm">
           <thead className="text-[11px] uppercase tracking-wider text-slate-400">
             <tr className="border-b border-white/10">
-              {["Seat", "Student", "Roll", "Year", "Phone", "Reference", ""].map((h) => (
+              {["Seat", "Student", "Gender", "Roll", "Year", "Phone", "Reference", ""].map((h) => (
                 <th key={h} className="px-4 py-3 font-semibold">
                   {h}
                 </th>
@@ -392,7 +397,7 @@ function BookingsTab({ data, reload, note }: { data: AdminData; reload: () => vo
           <tbody>
             {rows.length === 0 && (
               <tr>
-                <td colSpan={7} className="px-4 py-10 text-center text-slate-500">
+                <td colSpan={8} className="px-4 py-10 text-center text-slate-500">
                   No bookings match.
                 </td>
               </tr>
@@ -401,6 +406,7 @@ function BookingsTab({ data, reload, note }: { data: AdminData; reload: () => vo
               <tr key={b.id} className="border-b border-white/5 last:border-0 hover:bg-white/[0.03]">
                 <td className="px-4 py-3 font-display text-lg text-gold">{b.seatLabel}</td>
                 <td className="px-4 py-3 font-medium text-white">{b.studentName}</td>
+                <td className="px-4 py-3">{b.gender === "female" ? "♀ Female" : "♂ Male"}</td>
                 <td className="px-4 py-3">{b.rollNumber}</td>
                 <td className="px-4 py-3">{b.academicYear}</td>
                 <td className="px-4 py-3 text-slate-400">{b.phone ?? "—"}</td>
@@ -442,7 +448,7 @@ function MapTab({ data, reload, note }: { data: AdminData; reload: () => void; n
   return (
     <div className="grid gap-6 md:grid-cols-[auto_1fr]">
       <div>
-        <SeatMap2D config={data.config} booked={data.bookings.map((b) => b.seatLabel)} selected={pick} onPick={setPick} titles={titles} />
+        <SeatMap2D config={data.config} booked={data.bookings.map((b) => b.seatLabel)} genders={Object.fromEntries(data.bookings.map((b) => [b.seatLabel, b.gender]))} selected={pick} onPick={setPick} titles={titles} />
         <Legend className="mt-4 justify-center" />
       </div>
       <div className="glass h-fit rounded-3xl p-6">
@@ -452,7 +458,7 @@ function MapTab({ data, reload, note }: { data: AdminData; reload: () => void; n
             <p className="text-[11px] uppercase tracking-[0.2em] text-slate-400">Seat {pick} · booked</p>
             <p className="mt-1 font-display text-2xl text-white">{booking.studentName}</p>
             <p className="text-sm text-slate-300">
-              Roll {booking.rollNumber} · {booking.academicYear}
+              Roll {booking.rollNumber} · {booking.academicYear} · {booking.gender === "female" ? "Female" : "Male"}
             </p>
             <p className="mt-1 font-mono text-xs text-slate-500">{booking.reference}</p>
             <div className="mt-4 flex flex-wrap gap-2">
@@ -595,7 +601,7 @@ function LayoutTab({ data, reload, note }: { data: AdminData; reload: () => void
           <button className="btn btn-ghost" disabled={!dirty} onClick={() => setD(data.config)}>
             Discard changes
           </button>
-          <span className="text-xs text-slate-500">Existing bookings stay in the same physical seat when numbering changes.</span>
+          <span className="text-xs text-slate-500">The coach must always have exactly 45 passenger seats (driver not included). Existing bookings stay in the same physical seat when numbering changes.</span>
         </div>
       </div>
 

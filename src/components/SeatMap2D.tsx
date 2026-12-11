@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo } from "react";
-import { buildLayout, STATUS_COLORS, type BusConfig, type SeatDef, type SeatVisual } from "@/lib/layout";
+import { buildLayout, STATUS_COLORS, type BusConfig, type Gender, type SeatDef, type SeatVisual } from "@/lib/layout";
 
 /**
  * Flat seat map. Used as WebGL fallback, as an alternative view on the booking
@@ -10,6 +10,7 @@ import { buildLayout, STATUS_COLORS, type BusConfig, type SeatDef, type SeatVisu
 export function SeatMap2D({
   config,
   booked,
+  genders,
   selected,
   onPick,
   titles,
@@ -18,6 +19,8 @@ export function SeatMap2D({
 }: {
   config: BusConfig;
   booked: string[];
+  /** seat -> passenger gender; booked seats show a ♂ / ♀ marker */
+  genders?: Record<string, Gender>;
   selected?: string | null;
   onPick?: (label: string) => void;
   titles?: Record<string, string>;
@@ -52,6 +55,11 @@ export function SeatMap2D({
         style={{ background: STATUS_COLORS[v] }}
       >
         {s.label}
+        {v === "booked" && genders?.[s.label] && (
+          <span className="absolute -right-1 -top-1 grid h-4 w-4 place-items-center rounded-full bg-white text-[10px] font-black leading-none text-[#b32d2d] shadow">
+            {genders[s.label] === "female" ? "♀" : "♂"}
+          </span>
+        )}
         <span className="absolute inset-x-1 bottom-0.5 h-0.5 rounded bg-black/25" />
       </button>
     );
@@ -85,7 +93,7 @@ export function SeatMap2D({
       </div>
       <div className="mt-3 text-center text-[10px] uppercase tracking-widest text-slate-500">
         Rear · {L}+{config.rightSeats}
-        {config.backRowSeats ? ` + ${config.backRowSeats} back` : ""}
+        {config.backRowSeats ? ` + ${config.backRowSeats} back` : ""} · {layout.seats.length} passenger seats
       </div>
     </div>
   );

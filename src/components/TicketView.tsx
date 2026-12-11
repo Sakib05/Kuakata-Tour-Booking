@@ -1,6 +1,6 @@
 "use client";
 
-import Link from "next/link";
+import { Link } from "@/lib/nav";
 import { useEffect, useState } from "react";
 import type { TicketData } from "@/lib/types";
 
@@ -206,6 +206,7 @@ export function TicketView({ reference }: { reference: string }) {
             </Field>
             <Field label="Roll number">{t.rollNumber}</Field>
             <Field label="Academic year">{t.academicYear}</Field>
+            <Field label="Gender">{t.gender === "female" ? "Female" : "Male"}</Field>
             <Field label="Destination">Kuakata, Patuakhali</Field>
             <Field className="col-span-2" label="Bus">
               {t.busName} · {t.busType}

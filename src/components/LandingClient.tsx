@@ -1,15 +1,15 @@
 "use client";
 
-import dynamic from "next/dynamic";
-import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { dynamic, Link, useRouter } from "@/lib/nav";
 import { useEffect, useState } from "react";
-import { DEFAULT_CONFIG } from "@/lib/layout";
+import { DEFAULT_CONFIG, type Gender } from "@/lib/layout";
 import type { SeatsPayload } from "@/lib/types";
 import { useSeats } from "@/lib/useSeats";
 import { hasWebGL } from "@/lib/webgl";
 import { Loader } from "./Loader";
 
+const NO_BOOKED: string[] = [];
+const NO_GENDERS: Record<string, Gender> = {};
 const HeroCanvas = dynamic(() => import("./three/HeroCanvas"), { ssr: false });
 
 function FallbackBus() {
@@ -58,7 +58,7 @@ export function LandingClient({ initial }: { initial: SeatsPayload | null }) {
         <div className="absolute inset-x-0 top-0 -z-10 h-[62dvh] md:inset-0 md:h-auto">
           {webgl ? (
             <>
-              <HeroCanvas config={config} booked={data?.bookedSeats ?? []} onReady={() => setReady(true)} />
+              <HeroCanvas config={config} booked={data?.bookedSeats ?? NO_BOOKED} genders={data?.genders ?? NO_GENDERS} onReady={() => setReady(true)} />
               {!gone && <Loader fading={ready} label="Warming up the engine…" />}
             </>
           ) : (
@@ -75,9 +75,14 @@ export function LandingClient({ initial }: { initial: SeatsPayload | null }) {
               <p className="text-[10px] uppercase tracking-[0.28em] text-slate-300">Accounting Department</p>
             </div>
           </div>
-          <a href="#ticket" className="pointer-events-auto chip glass">
-            Find my ticket
-          </a>
+          <Link href="/book" className="book-cta pointer-events-auto" aria-label="Book your seat">
+            <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+              <path d="M5 11V6a3 3 0 0 1 3-3h4a3 3 0 0 1 3 3v5" />
+              <path d="M3 11h14a2 2 0 0 1 2 2v3H5a2 2 0 0 1-2-2v-3Z" />
+              <path d="M7 19v2M15 19v2" />
+            </svg>
+            <span>Book Your Seat</span>
+          </Link>
         </header>
 
         <div className="pointer-events-none mt-auto px-5 pb-8 pt-[38dvh] sm:px-10 md:mt-0 md:flex md:flex-1 md:items-center md:pb-0 md:pt-0">
@@ -101,9 +106,6 @@ export function LandingClient({ initial }: { initial: SeatsPayload | null }) {
                   <path d="M4 10h12M11 5l5 5-5 5" />
                 </svg>
               </Link>
-              <a href="#how" className="btn btn-ghost">
-                How it works
-              </a>
             </div>
 
             <div className="pointer-events-auto mt-8 grid max-w-md grid-cols-3 gap-2.5">
@@ -133,47 +135,31 @@ export function LandingClient({ initial }: { initial: SeatsPayload | null }) {
         </div>
       </section>
 
-      {/* --------------------------- HOW IT WORKS --------------------------- */}
-      <section id="how" className="mx-auto max-w-6xl px-5 py-20 sm:px-10">
-        <p className="text-[11px] font-semibold uppercase tracking-[0.28em] text-gold">The experience</p>
-        <h2 className="mt-3 max-w-lg font-display text-3xl text-white sm:text-4xl">Not a form. A seat on the bus.</h2>
-        <div className="mt-10 grid gap-4 md:grid-cols-3">
-          {[
-            ["01", "Explore in 3D", "Rotate the coach a full 360°, zoom in and look inside. Green seats are free, red are taken — tap any seat to select it."],
-            ["02", "Sit in your seat", "Jump into first-person from your exact seat. Look ahead, out of your window, or across the cabin. Start the journey and watch the scenery roll by."],
-            ["03", "Reserve & board", "Confirm with your name and roll number. Your seat is locked instantly and a boarding-pass style ticket is ready to save or print."],
-          ].map(([n, t, d]) => (
-            <div key={n} className="glass rounded-3xl p-6">
-              <p className="font-display text-4xl text-gold/70">{n}</p>
-              <h3 className="mt-4 text-lg font-semibold text-white">{t}</h3>
-              <p className="mt-2 text-sm leading-relaxed text-slate-400">{d}</p>
-            </div>
-          ))}
-        </div>
-      </section>
-
-      {/* ----------------------------- TICKET LOOKUP ----------------------------- */}
-      <section id="ticket" className="mx-auto max-w-3xl px-5 pb-24 sm:px-10">
-        <div className="glass rounded-3xl p-6 sm:p-8">
-          <h2 className="font-display text-2xl text-white">Already booked?</h2>
-          <p className="mt-2 text-sm text-slate-400">Enter your booking reference (e.g. KT26-AB7K2M) to view or print your ticket.</p>
-          <form
-            className="mt-5 flex flex-col gap-3 sm:flex-row"
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (ref.trim()) router.push(`/ticket/${encodeURIComponent(ref.trim().toUpperCase())}`);
-            }}
-          >
-            <input className="field uppercase tracking-widest" placeholder="KT26-XXXXXX" value={ref} onChange={(e) => setRef(e.target.value)} maxLength={14} aria-label="Booking reference" />
-            <button className="btn btn-gold sm:px-8" type="submit">
-              View ticket
-            </button>
-          </form>
-        </div>
-        <p className="mt-10 text-center text-xs text-slate-500">
+      {/* ----------------------------- FOOTER ----------------------------- */}
+      <footer className="mx-auto flex max-w-3xl flex-col items-center gap-4 px-5 pb-8 pt-2 sm:px-10">
+        <form
+          className="glass flex w-full max-w-md items-center gap-2 rounded-full p-1.5 pl-4"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (ref.trim()) router.push(`/ticket/${encodeURIComponent(ref.trim().toUpperCase())}`);
+          }}
+        >
+          <input
+            className="min-w-0 flex-1 bg-transparent text-sm uppercase tracking-widest text-white outline-none placeholder:normal-case placeholder:tracking-normal placeholder:text-slate-500"
+            placeholder="Already booked? Enter KT26-XXXXXX"
+            value={ref}
+            onChange={(e) => setRef(e.target.value)}
+            maxLength={14}
+            aria-label="Booking reference"
+          />
+          <button className="btn btn-ghost btn-sm" type="submit">
+            View ticket
+          </button>
+        </form>
+        <p className="text-center text-xs text-slate-500">
           Kuakata Tour 2026 · Accounting Department · Private educational trip — not a commercial service.
         </p>
-      </section>
+      </footer>
     </main>
   );
 }

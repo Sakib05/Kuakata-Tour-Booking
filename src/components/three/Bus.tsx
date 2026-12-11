@@ -3,7 +3,7 @@
 import * as THREE from "three";
 import { useFrame } from "@react-three/fiber";
 import { useEffect, useMemo, useRef, type MutableRefObject } from "react";
-import { CEIL_Y, FLOOR_Y, PITCH, ROOF_TOP, type Layout } from "@/lib/layout";
+import { CEIL_Y, DRIVER_SEAT_DZ, FLOOR_Y, PITCH, ROOF_TOP, WHEEL_DZ, WHEEL_R_RING, WHEEL_TILT, WHEEL_Y, driverX, type Layout } from "@/lib/layout";
 import type { Motion } from "./scenery";
 
 const WALL_T = 0.04;
@@ -315,17 +315,39 @@ export function Bus({
         <boxGeometry args={[0.5, 0.09, 0.2]} />
         <meshBasicMaterial color="#59b7ff" toneMapped={false} />
       </mesh>
-      <group position={[Math.min(0.62, dims.rightEdge - 0.35), FLOOR_Y + 0.98, -L / 2 + 0.95]} rotation={[-0.95, 0, 0]}>
+      {/* steering wheel + column */}
+      <group position={[driverX(dims), FLOOR_Y + WHEEL_Y, -L / 2 + WHEEL_DZ]} rotation={[WHEEL_TILT, 0, 0]}>
         <mesh>
-          <torusGeometry args={[0.19, 0.022, 8, 20]} />
+          <torusGeometry args={[WHEEL_R_RING, 0.022, 8, 24]} />
           <meshStandardMaterial color="#15161a" roughness={0.6} />
         </mesh>
-        <mesh>
-          <cylinderGeometry args={[0.03, 0.03, 0.12, 8]} />
+        <mesh rotation={[Math.PI / 2, 0, 0]}>
+          <cylinderGeometry args={[0.04, 0.04, 0.05, 10]} />
           <meshStandardMaterial color="#15161a" />
         </mesh>
+        {[0, 1, 2].map((i) => (
+          <mesh key={i} rotation={[0, 0, (i * Math.PI * 2) / 3 + Math.PI / 2]} position={[0, 0, 0]}>
+            <boxGeometry args={[WHEEL_R_RING * 2 - 0.02, 0.022, 0.018]} />
+            <meshStandardMaterial color="#1c1d22" roughness={0.6} />
+          </mesh>
+        ))}
       </group>
-      <group position={[Math.min(0.62, dims.rightEdge - 0.35), FLOOR_Y, -L / 2 + 1.55]}>
+      <mesh
+        position={[driverX(dims), FLOOR_Y + 0.79, -L / 2 + WHEEL_DZ - 0.17]}
+        rotation={[0.63, 0, 0]}
+      >
+        <cylinderGeometry args={[0.035, 0.045, 0.58, 10]} />
+        <meshStandardMaterial color="#1a1b1f" roughness={0.7} />
+      </mesh>
+      {/* pedals */}
+      {[0, 1].map((i) => (
+        <mesh key={i} position={[driverX(dims) + (i ? 0.09 : -0.09), FLOOR_Y + 0.08, -L / 2 + DRIVER_SEAT_DZ - 0.62]} rotation={[-0.5, 0, 0]}>
+          <boxGeometry args={[i ? 0.07 : 0.1, 0.16, 0.025]} />
+          <meshStandardMaterial color="#2a2c31" roughness={0.6} metalness={0.4} />
+        </mesh>
+      ))}
+      {/* driver's seat */}
+      <group position={[driverX(dims), FLOOR_Y, -L / 2 + DRIVER_SEAT_DZ]}>
         <mesh position={[0, 0.45, 0]}>
           <boxGeometry args={[0.5, 0.12, 0.5]} />
           <meshStandardMaterial color="#2b2d33" roughness={0.9} />
