@@ -1,0 +1,243 @@
+@import "tailwindcss";
+
+@theme {
+  --color-ink: #070c18;
+  --color-ink-2: #0d1426;
+  --color-panel: #111a30;
+  --color-line: rgba(255, 255, 255, 0.1);
+  --color-gold: #e3b95a;
+  --color-gold-soft: #f2dca0;
+  --color-emerald: #1f9d78;
+  --color-seat-free: #2fa968;
+  --color-seat-booked: #d64545;
+  --color-seat-selected: #2f7bf0;
+  --color-seat-blocked: #8a919c;
+  --font-display: "Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", Georgia, serif;
+  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+}
+
+html,
+body {
+  background: var(--color-ink);
+  color: #eef1f6;
+  font-family: var(--font-sans);
+  -webkit-tap-highlight-color: transparent;
+  overscroll-behavior-y: none;
+}
+
+body {
+  min-height: 100dvh;
+}
+
+.glass {
+  background: rgba(13, 20, 38, 0.72);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid var(--color-line);
+}
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  border-radius: 999px;
+  padding: 0.7rem 1.25rem;
+  font-weight: 600;
+  font-size: 0.92rem;
+  line-height: 1;
+  transition: transform 0.15s ease, background 0.2s ease, border-color 0.2s ease, opacity 0.2s;
+  cursor: pointer;
+  white-space: nowrap;
+  min-height: 44px;
+}
+.btn:active {
+  transform: scale(0.97);
+}
+.btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.btn-gold {
+  background: linear-gradient(180deg, #efc96b, #d9a93f);
+  color: #1a1405;
+  box-shadow: 0 6px 24px -8px rgba(227, 185, 90, 0.55);
+}
+.btn-gold:hover:not(:disabled) {
+  background: linear-gradient(180deg, #f5d482, #e0b24a);
+}
+.btn-ghost {
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--color-line);
+  color: #eef1f6;
+}
+.btn-ghost:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.12);
+}
+.btn-blue {
+  background: #2f7bf0;
+  color: white;
+}
+.btn-blue:hover:not(:disabled) {
+  background: #4a8ef5;
+}
+.btn-danger {
+  background: rgba(214, 69, 69, 0.15);
+  border: 1px solid rgba(214, 69, 69, 0.4);
+  color: #ff9a9a;
+}
+.btn-danger:hover:not(:disabled) {
+  background: rgba(214, 69, 69, 0.28);
+}
+.btn-sm {
+  padding: 0.5rem 0.9rem;
+  font-size: 0.8rem;
+  min-height: 36px;
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  border-radius: 999px;
+  padding: 0.4rem 0.8rem;
+  font-size: 0.78rem;
+  font-weight: 600;
+  border: 1px solid var(--color-line);
+  background: rgba(255, 255, 255, 0.05);
+  color: #cdd5e4;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.2s ease;
+  min-height: 36px;
+}
+.chip.glass {
+  background: rgba(13, 20, 38, 0.78);
+  color: #e6ebf5;
+}
+.chip:hover {
+  background: rgba(255, 255, 255, 0.12);
+}
+.chip[data-active="true"] {
+  background: rgba(227, 185, 90, 0.16);
+  border-color: rgba(227, 185, 90, 0.6);
+  color: var(--color-gold-soft);
+}
+
+.field {
+  width: 100%;
+  border-radius: 12px;
+  border: 1px solid var(--color-line);
+  background: rgba(255, 255, 255, 0.05);
+  padding: 0.8rem 0.9rem;
+  font-size: 1rem;
+  color: #fff;
+  outline: none;
+  transition: border-color 0.2s, background 0.2s;
+  min-height: 46px;
+}
+.field:focus {
+  border-color: var(--color-gold);
+  background: rgba(255, 255, 255, 0.08);
+}
+.field option {
+  color: #111;
+}
+.label {
+  display: block;
+  font-size: 0.74rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #9aa6bb;
+  margin-bottom: 0.4rem;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  scrollbar-width: none;
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+.rise {
+  animation: rise 0.6s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+}
+@keyframes sheet {
+  from {
+    opacity: 0;
+    transform: translateY(24px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+.sheet-in {
+  animation: sheet 0.35s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+@keyframes pulse-soft {
+  0%,
+  100% {
+    opacity: 0.55;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+.pulse-soft {
+  animation: pulse-soft 1.8s ease-in-out infinite;
+}
+@keyframes sweep {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(260%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rise,
+  .sheet-in,
+  .pulse-soft {
+    animation: none;
+  }
+}
+
+/* Ticket printing */
+@media print {
+  body {
+    background: #fff !important;
+  }
+  body * {
+    visibility: hidden;
+  }
+  .print-area,
+  .print-area * {
+    visibility: visible;
+  }
+  .print-area {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 100%;
+    box-shadow: none !important;
+  }
+  .no-print {
+    display: none !important;
+  }
+  @page {
+    margin: 12mm;
+  }
+}

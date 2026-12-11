@@ -1,0 +1,415 @@
+"use client";
+
+import * as THREE from "three";
+import { useFrame } from "@react-three/fiber";
+import { useEffect, useMemo, useRef, type MutableRefObject } from "react";
+import { CEIL_Y, FLOOR_Y, PITCH, ROOF_TOP, type Layout } from "@/lib/layout";
+import type { Motion } from "./scenery";
+
+const WALL_T = 0.04;
+const WALL_BOTTOM = 0.35;
+const ARCH_R = 0.62;
+const WHEEL_R = 0.5;
+const WIN_V0 = FLOOR_Y + 0.85;
+const WIN_V1 = FLOOR_Y + 1.75;
+
+function rrect(p: THREE.Path, x0: number, y0: number, x1: number, y1: number, r: number) {
+  p.moveTo(x0 + r, y0);
+  p.lineTo(x1 - r, y0);
+  p.quadraticCurveTo(x1, y0, x1, y0 + r);
+  p.lineTo(x1, y1 - r);
+  p.quadraticCurveTo(x1, y1, x1 - r, y1);
+  p.lineTo(x0 + r, y1);
+  p.quadraticCurveTo(x0, y1, x0, y1 - r);
+  p.lineTo(x0, y0 + r);
+  p.quadraticCurveTo(x0, y0, x0 + r, y0);
+}
+
+function extrude(shape: THREE.Shape, depth: number) {
+  return new THREE.ExtrudeGeometry(shape, { depth, bevelEnabled: false, curveSegments: 10 });
+}
+
+function sideTexture(length: number) {
+  const bandLen = length - 1.2;
+  const w = 2048;
+  const h = Math.max(48, Math.round((w * 0.62) / bandLen));
+  const c = document.createElement("canvas");
+  c.width = w;
+  c.height = h;
+  const g = c.getContext("2d")!;
+  const grad = g.createLinearGradient(0, 0, w, 0);
+  grad.addColorStop(0, "#0b4f40");
+  grad.addColorStop(0.5, "#0f6a55");
+  grad.addColorStop(1, "#0b4f40");
+  g.fillStyle = grad;
+  g.fillRect(0, 0, w, h);
+  g.fillStyle = "#e3b95a";
+  g.fillRect(0, 0, w, Math.max(2, h * 0.06));
+  g.fillRect(0, h - Math.max(2, h * 0.06), w, Math.max(2, h * 0.06));
+  const text = "KUAKATA TOUR 2026   ✦   ACCOUNTING DEPARTMENT";
+  let fs = h * 0.5;
+  g.font = `700 ${fs}px Georgia, 'Times New Roman', serif`;
+  const m = g.measureText(text).width;
+  if (m > w * 0.92) {
+    fs *= (w * 0.92) / m;
+    g.font = `700 ${fs}px Georgia, 'Times New Roman', serif`;
+  }
+  g.textAlign = "center";
+  g.textBaseline = "middle";
+  g.fillStyle = "#f7efd8";
+  g.fillText(text, w / 2, h / 2 + fs * 0.04);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 4;
+  return t;
+}
+
+function signTexture() {
+  const c = document.createElement("canvas");
+  c.width = 1024;
+  c.height = 128;
+  const g = c.getContext("2d")!;
+  g.fillStyle = "#07080a";
+  g.fillRect(0, 0, 1024, 128);
+  g.fillStyle = "#ffb43a";
+  g.font = "700 76px 'Courier New', monospace";
+  g.textAlign = "center";
+  g.textBaseline = "middle";
+  g.fillText("KUAKATA TOUR 2026", 512, 68);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+function Wheel({ x, z, motion }: { x: number; z: number; motion: MutableRefObject<Motion> }) {
+  const spin = useRef<THREE.Group>(null);
+  useFrame((_, dt) => {
+    if (spin.current && motion.current.v > 0.01) spin.current.rotation.x -= (motion.current.v / WHEEL_R) * dt;
+  });
+  const out = x > 0 ? 1 : -1;
+  return (
+    <group position={[x, WHEEL_R, z]}>
+      <group ref={spin}>
+        <mesh rotation={[0, 0, Math.PI / 2]}>
+          <cylinderGeometry args={[WHEEL_R, WHEEL_R, 0.3, 24]} />
+          <meshStandardMaterial color="#141416" roughness={0.95} />
+        </mesh>
+        <mesh rotation={[0, 0, Math.PI / 2]} position={[out * 0.02, 0, 0]}>
+          <cylinderGeometry args={[0.3, 0.3, 0.3, 16]} />
+          <meshStandardMaterial color="#b9bec6" metalness={0.8} roughness={0.35} />
+        </mesh>
+        <mesh rotation={[0, 0, Math.PI / 2]} position={[out * 0.16, 0, 0]}>
+          <cylinderGeometry args={[0.1, 0.1, 0.04, 10]} />
+          <meshStandardMaterial color="#555a62" metalness={0.7} roughness={0.4} />
+        </mesh>
+        {[0, 1, 2, 3, 4].map((i) => (
+          <mesh key={i} position={[out * 0.165, Math.cos((i / 5) * Math.PI * 2) * 0.2, Math.sin((i / 5) * Math.PI * 2) * 0.2]}>
+            <boxGeometry args={[0.03, 0.05, 0.05]} />
+            <meshStandardMaterial color="#2a2d33" />
+          </mesh>
+        ))}
+      </group>
+    </group>
+  );
+}
+
+export function Bus({
+  layout,
+  motion,
+  ghost,
+}: {
+  layout: Layout;
+  motion: MutableRefObject<Motion>;
+  ghost: boolean;
+}) {
+  const { dims } = layout;
+  const L = dims.length;
+  const W = dims.width;
+  const Wi = dims.interiorWidth;
+
+  const wheelZ = useMemo(
+    () => (L >= 9 ? [-L / 2 + 1.6, L / 2 - 4.3, L / 2 - 2.85] : [-L / 2 + 1.4, L / 2 - 1.2]).sort((a, b) => a - b),
+    [L],
+  );
+
+  const geos = useMemo(() => {
+    // Side wall with window openings + wheel arches
+    const side = new THREE.Shape();
+    side.moveTo(-L / 2, WALL_BOTTOM);
+    for (const zw of wheelZ) {
+      side.lineTo(zw - ARCH_R, WALL_BOTTOM);
+      side.absarc(zw, WALL_BOTTOM, ARCH_R, Math.PI, 0, true);
+    }
+    side.lineTo(L / 2, WALL_BOTTOM);
+    side.lineTo(L / 2, CEIL_Y);
+    side.lineTo(-L / 2, CEIL_Y);
+    side.lineTo(-L / 2, WALL_BOTTOM);
+    const wins: [number, number][] = [[-L / 2 + 0.5, -L / 2 + 2.5]];
+    for (const z of dims.rowZ) wins.push([z - PITCH / 2 + 0.06, z + PITCH / 2 - 0.06]);
+    for (const [u0, u1] of wins) {
+      const h = new THREE.Path();
+      rrect(h, u0, WIN_V0, u1, WIN_V1, 0.09);
+      side.holes.push(h);
+    }
+    const sideGeo = extrude(side, WALL_T);
+
+    // Front wall with windshield
+    const front = new THREE.Shape();
+    front.moveTo(-W / 2, WALL_BOTTOM);
+    front.lineTo(W / 2, WALL_BOTTOM);
+    front.lineTo(W / 2, CEIL_Y);
+    front.lineTo(-W / 2, CEIL_Y);
+    front.lineTo(-W / 2, WALL_BOTTOM);
+    const ws = new THREE.Path();
+    rrect(ws, -W / 2 + 0.2, FLOOR_Y + 0.62, W / 2 - 0.2, CEIL_Y - 0.12, 0.16);
+    front.holes.push(ws);
+    const frontGeo = extrude(front, WALL_T);
+
+    // Rear wall with small window
+    const rear = new THREE.Shape();
+    rear.moveTo(-W / 2, WALL_BOTTOM);
+    rear.lineTo(W / 2, WALL_BOTTOM);
+    rear.lineTo(W / 2, CEIL_Y);
+    rear.lineTo(-W / 2, CEIL_Y);
+    rear.lineTo(-W / 2, WALL_BOTTOM);
+    const rw = new THREE.Path();
+    rrect(rw, -Math.min(0.8, W / 2 - 0.3), FLOOR_Y + 0.95, Math.min(0.8, W / 2 - 0.3), CEIL_Y - 0.2, 0.1);
+    rear.holes.push(rw);
+    const rearGeo = extrude(rear, WALL_T);
+
+    // Roof: rounded cross-section extruded along the length
+    const roof = new THREE.Shape();
+    const r = 0.42;
+    roof.moveTo(-W / 2, CEIL_Y);
+    roof.lineTo(W / 2, CEIL_Y);
+    roof.lineTo(W / 2, ROOF_TOP - r);
+    roof.quadraticCurveTo(W / 2, ROOF_TOP, W / 2 - r, ROOF_TOP);
+    roof.lineTo(-W / 2 + r, ROOF_TOP);
+    roof.quadraticCurveTo(-W / 2, ROOF_TOP, -W / 2, ROOF_TOP - r);
+    roof.lineTo(-W / 2, CEIL_Y);
+    const roofGeo = extrude(roof, L);
+    roofGeo.translate(0, 0, -L / 2);
+
+    return { sideGeo, frontGeo, rearGeo, roofGeo };
+  }, [L, W, wheelZ, dims.rowZ]);
+
+  const textures = useMemo(() => ({ side: sideTexture(L), sign: signTexture() }), [L]);
+  useEffect(
+    () => () => {
+      geos.sideGeo.dispose();
+      geos.frontGeo.dispose();
+      geos.rearGeo.dispose();
+      geos.roofGeo.dispose();
+      textures.side.dispose();
+      textures.sign.dispose();
+    },
+    [geos, textures],
+  );
+
+  const roofMat = useRef<THREE.MeshStandardMaterial>(null);
+  useFrame(() => {
+    const target = ghost ? 0.13 : 1;
+    for (const m of [roofMat.current]) {
+      if (!m) continue;
+      m.opacity += (target - m.opacity) * 0.18;
+      m.depthWrite = m.opacity > 0.95;
+    }
+  });
+
+  const bandLen = L - 1.2;
+  const lightZ = [-L * 0.28, L * 0.02, L * 0.3];
+
+  return (
+    <group>
+      {/* ---------- Shell ---------- */}
+      <mesh castShadow receiveShadow geometry={geos.sideGeo} rotation={[0, -Math.PI / 2, 0]} position={[W / 2, 0, 0]}>
+        <meshStandardMaterial color="#f3f5f7" roughness={0.35} metalness={0.15} />
+      </mesh>
+      <mesh castShadow receiveShadow geometry={geos.sideGeo} rotation={[0, -Math.PI / 2, 0]} position={[-W / 2 + WALL_T, 0, 0]}>
+        <meshStandardMaterial color="#f3f5f7" roughness={0.35} metalness={0.15} />
+      </mesh>
+      {/* interior liners */}
+      <mesh castShadow receiveShadow geometry={geos.sideGeo} rotation={[0, -Math.PI / 2, 0]} position={[W / 2 - WALL_T, 0, 0]}>
+        <meshStandardMaterial color="#d9d4c7" roughness={0.9} />
+      </mesh>
+      <mesh castShadow receiveShadow geometry={geos.sideGeo} rotation={[0, -Math.PI / 2, 0]} position={[-W / 2 + 2 * WALL_T, 0, 0]}>
+        <meshStandardMaterial color="#d9d4c7" roughness={0.9} />
+      </mesh>
+      <mesh castShadow receiveShadow geometry={geos.frontGeo} position={[0, 0, -L / 2]}>
+        <meshStandardMaterial color="#f3f5f7" roughness={0.35} metalness={0.15} />
+      </mesh>
+      <mesh castShadow receiveShadow geometry={geos.frontGeo} position={[0, 0, -L / 2 + WALL_T]}>
+        <meshStandardMaterial color="#cfc9bb" roughness={0.9} />
+      </mesh>
+      <mesh castShadow receiveShadow geometry={geos.rearGeo} position={[0, 0, L / 2 - WALL_T]}>
+        <meshStandardMaterial color="#f3f5f7" roughness={0.35} metalness={0.15} />
+      </mesh>
+      <mesh castShadow receiveShadow geometry={geos.rearGeo} position={[0, 0, L / 2 - 2 * WALL_T]}>
+        <meshStandardMaterial color="#d9d4c7" roughness={0.9} />
+      </mesh>
+      <mesh castShadow={!ghost} receiveShadow geometry={geos.roofGeo}>
+        <meshStandardMaterial ref={roofMat} color="#f7f8fa" roughness={0.3} metalness={0.12} transparent />
+      </mesh>
+
+      {/* Roof AC pod */}
+      <mesh position={[0, ROOF_TOP + 0.09, L * 0.05]}>
+        <boxGeometry args={[W * 0.5, 0.18, 2.6]} />
+        <meshStandardMaterial color="#dde1e6" roughness={0.5} />
+      </mesh>
+
+      {/* ---------- Livery decals ---------- */}
+      {[1, -1].map((s) => (
+        <mesh key={s} position={[(s * (W / 2 + 0.004)), FLOOR_Y + 0.33, 0]} rotation={[0, s * (Math.PI / 2), 0]}>
+          <planeGeometry args={[bandLen, 0.62]} />
+          <meshBasicMaterial map={textures.side} toneMapped={false} />
+        </mesh>
+      ))}
+      <mesh position={[0, 3.2, -L / 2 - 0.004]} rotation={[0, Math.PI, 0]}>
+        <planeGeometry args={[Math.min(W - 0.8, 2.0), 0.26]} />
+        <meshBasicMaterial map={textures.sign} toneMapped={false} />
+      </mesh>
+      {/* gold pin-stripe */}
+      {[1, -1].map((s) => (
+        <mesh key={s} position={[s * (W / 2 + 0.003), FLOOR_Y + 0.7, 0]}>
+          <boxGeometry args={[0.004, 0.025, bandLen]} />
+          <meshStandardMaterial color="#e3b95a" metalness={0.7} roughness={0.3} />
+        </mesh>
+      ))}
+
+      {/* ---------- Glass ---------- */}
+      {[1, -1].map((s) => (
+        <mesh key={s} position={[s * (W / 2 - WALL_T), (WIN_V0 + WIN_V1) / 2, 0]} rotation={[0, Math.PI / 2, 0]}>
+          <planeGeometry args={[L - 0.1, WIN_V1 - WIN_V0]} />
+          <meshStandardMaterial color="#a9cfe0" transparent opacity={0.14} roughness={0.05} metalness={0.3} side={THREE.DoubleSide} depthWrite={false} />
+        </mesh>
+      ))}
+      <mesh position={[0, (FLOOR_Y + 0.62 + CEIL_Y - 0.12) / 2, -L / 2 + WALL_T / 2]}>
+        <planeGeometry args={[W - 0.4, CEIL_Y - 0.12 - FLOOR_Y - 0.62]} />
+        <meshStandardMaterial color="#a9cfe0" transparent opacity={0.12} roughness={0.05} metalness={0.3} side={THREE.DoubleSide} depthWrite={false} />
+      </mesh>
+      <mesh position={[0, FLOOR_Y + 1.5, L / 2 - WALL_T]}>
+        <planeGeometry args={[Math.min(1.6, W - 0.6), CEIL_Y - 0.2 - FLOOR_Y - 0.95]} />
+        <meshStandardMaterial color="#a9cfe0" transparent opacity={0.14} side={THREE.DoubleSide} depthWrite={false} />
+      </mesh>
+
+      {/* ---------- Underframe + floor ---------- */}
+      <mesh position={[0, 0.72, 0]}>
+        <boxGeometry args={[W - 0.8, 0.7, L - 0.2]} />
+        <meshStandardMaterial color="#17181b" roughness={0.9} />
+      </mesh>
+      <mesh receiveShadow position={[0, FLOOR_Y - 0.05, 0]}>
+        <boxGeometry args={[Wi, 0.1, L - 0.1]} />
+        <meshStandardMaterial color="#2b303a" roughness={0.95} />
+      </mesh>
+      <mesh position={[dims.aisleX, FLOOR_Y + 0.003, 0.3]} rotation={[-Math.PI / 2, 0, 0]}>
+        <planeGeometry args={[Math.max(0.2, dims.aisleW - 0.14), L - 1.4]} />
+        <meshStandardMaterial color="#6b2433" roughness={1} />
+      </mesh>
+
+      {/* ---------- Driver cabin ---------- */}
+      <mesh position={[0, FLOOR_Y + 0.3, -L / 2 + 0.45]}>
+        <boxGeometry args={[Wi - 0.1, 0.6, 0.65]} />
+        <meshStandardMaterial color="#20242b" roughness={0.7} />
+      </mesh>
+      <mesh position={[0.1, FLOOR_Y + 0.64, -L / 2 + 0.42]}>
+        <boxGeometry args={[0.5, 0.09, 0.2]} />
+        <meshBasicMaterial color="#59b7ff" toneMapped={false} />
+      </mesh>
+      <group position={[Math.min(0.62, dims.rightEdge - 0.35), FLOOR_Y + 0.98, -L / 2 + 0.95]} rotation={[-0.95, 0, 0]}>
+        <mesh>
+          <torusGeometry args={[0.19, 0.022, 8, 20]} />
+          <meshStandardMaterial color="#15161a" roughness={0.6} />
+        </mesh>
+        <mesh>
+          <cylinderGeometry args={[0.03, 0.03, 0.12, 8]} />
+          <meshStandardMaterial color="#15161a" />
+        </mesh>
+      </group>
+      <group position={[Math.min(0.62, dims.rightEdge - 0.35), FLOOR_Y, -L / 2 + 1.55]}>
+        <mesh position={[0, 0.45, 0]}>
+          <boxGeometry args={[0.5, 0.12, 0.5]} />
+          <meshStandardMaterial color="#2b2d33" roughness={0.9} />
+        </mesh>
+        <mesh position={[0, 0.85, 0.24]} rotation={[0.08, 0, 0]}>
+          <boxGeometry args={[0.5, 0.75, 0.12]} />
+          <meshStandardMaterial color="#2b2d33" roughness={0.9} />
+        </mesh>
+        <mesh position={[0, 0.2, 0]}>
+          <boxGeometry args={[0.2, 0.4, 0.2]} />
+          <meshStandardMaterial color="#17181b" />
+        </mesh>
+      </group>
+
+      {/* ---------- Ceiling lights / vents ---------- */}
+      {[-0.45, 0.45].map((dx) => (
+        <mesh key={dx} position={[dims.aisleX + dx * Math.min(1, dims.aisleW + 0.3), CEIL_Y - 0.015, 0.4]}>
+          <boxGeometry args={[0.1, 0.03, L - 3.2]} />
+          <meshBasicMaterial color="#fff3d4" toneMapped={false} />
+        </mesh>
+      ))}
+      {[1, -1].map((s) => (
+        <mesh key={s} position={[s * (Wi / 2 - 0.2), CEIL_Y - 0.03, 0.4]}>
+          <boxGeometry args={[0.16, 0.05, L - 3.4]} />
+          <meshStandardMaterial color="#8f949b" roughness={0.6} />
+        </mesh>
+      ))}
+      {lightZ.map((z) => (
+        <pointLight key={z} position={[dims.aisleX, CEIL_Y - 0.3, z]} intensity={4.5} distance={7.5} decay={2} color="#fff0d2" />
+      ))}
+
+      {/* ---------- Exterior details ---------- */}
+      <mesh position={[0, 0.58, -L / 2 - 0.08]}>
+        <boxGeometry args={[W + 0.08, 0.34, 0.2]} />
+        <meshStandardMaterial color="#25282e" roughness={0.6} />
+      </mesh>
+      <mesh position={[0, 0.58, L / 2 + 0.08]}>
+        <boxGeometry args={[W + 0.08, 0.34, 0.2]} />
+        <meshStandardMaterial color="#25282e" roughness={0.6} />
+      </mesh>
+      <mesh position={[0, FLOOR_Y + 0.05, -L / 2 - 0.01]}>
+        <boxGeometry args={[Math.min(1.4, W - 1.4), 0.4, 0.04]} />
+        <meshStandardMaterial color="#17181b" metalness={0.6} roughness={0.4} />
+      </mesh>
+      {[1, -1].map((s) => (
+        <group key={s}>
+          <mesh position={[s * (W / 2 - 0.42), FLOOR_Y + 0.05, -L / 2 - 0.02]}>
+            <boxGeometry args={[0.55, 0.2, 0.06]} />
+            <meshBasicMaterial color="#fff6d6" toneMapped={false} />
+          </mesh>
+          <mesh position={[s * (W / 2 - 0.42), 0.42 + 0.0, -L / 2 - 0.02]}>
+            <boxGeometry args={[0.3, 0.1, 0.05]} />
+            <meshBasicMaterial color="#ffd27a" toneMapped={false} />
+          </mesh>
+          <mesh position={[s * (W / 2 - 0.4), FLOOR_Y + 0.2, L / 2 + 0.005]}>
+            <boxGeometry args={[0.6, 0.18, 0.05]} />
+            <meshBasicMaterial color="#d62a2a" toneMapped={false} />
+          </mesh>
+          {/* mirrors */}
+          <mesh position={[s * (W / 2 + 0.18), FLOOR_Y + 1.35, -L / 2 + 0.35]}>
+            <boxGeometry args={[0.04, 0.42, 0.24]} />
+            <meshStandardMaterial color="#1a1c20" roughness={0.4} />
+          </mesh>
+          <mesh position={[s * (W / 2 + 0.08), FLOOR_Y + 1.2, -L / 2 + 0.38]}>
+            <boxGeometry args={[0.2, 0.03, 0.03]} />
+            <meshStandardMaterial color="#1a1c20" />
+          </mesh>
+        </group>
+      ))}
+      <mesh position={[0, 0.6, L / 2 + 0.19]}>
+        <boxGeometry args={[0.5, 0.12, 0.02]} />
+        <meshStandardMaterial color="#f3f0e2" />
+      </mesh>
+
+      {/* ---------- Wheels ---------- */}
+      {wheelZ.map((z) =>
+        [1, -1].map((s) => <Wheel key={`${z}${s}`} x={s * (W / 2 - 0.2)} z={z} motion={motion} />),
+      )}
+
+      {/* ground contact shadow */}
+      <mesh position={[0, 0.075, 0]} rotation={[-Math.PI / 2, 0, 0]} renderOrder={2}>
+        <planeGeometry args={[W + 0.9, L + 0.9]} />
+        <meshBasicMaterial color="#000" transparent opacity={0.32} depthWrite={false} polygonOffset polygonOffsetFactor={-4} />
+      </mesh>
+    </group>
+  );
+}

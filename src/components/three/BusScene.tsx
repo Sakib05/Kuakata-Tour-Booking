@@ -1,0 +1,103 @@
+"use client";
+
+import * as THREE from "three";
+import { useFrame, useThree } from "@react-three/fiber";
+import { useEffect, useMemo, useRef } from "react";
+import { type Layout, type SeatStatus } from "@/lib/layout";
+import { Bus } from "./Bus";
+import { CameraRig, type PresetName, type ViewName } from "./CameraRig";
+import { Seats } from "./Seats";
+import { Clouds, MODES, Scenery, Sky, Traffic, type Motion, type SceneryMode } from "./scenery";
+
+export interface BusSceneProps {
+  layout: Layout;
+  status: Record<string, SeatStatus>;
+  selected: string | null;
+  mode: "overview" | "seat";
+  view: { name: ViewName; n: number };
+  preset: { name: PresetName; n: number };
+  playing: boolean;
+  scenery: SceneryMode;
+  ghost: boolean;
+  onPick: (label: string) => void;
+  /** Hero mode: no camera rig, no seat interaction. */
+  hero?: boolean;
+}
+
+function MotionDriver({ motion, playing, speed }: { motion: React.MutableRefObject<Motion>; playing: boolean; speed: number }) {
+  useFrame((_, dtRaw) => {
+    const dt = Math.min(dtRaw, 0.08);
+    const m = motion.current;
+    m.playing = playing;
+    const target = playing ? speed : 0;
+    m.v += (target - m.v) * Math.min(1, dt * 1.6);
+    if (!playing && m.v < 0.03) m.v = 0;
+    m.offset += m.v * dt;
+    m.own += (m.v / Math.max(1, speed)) * 14 * dt;
+  });
+  return null;
+}
+
+function Lights({ scenery, layoutKey, ghost }: { scenery: SceneryMode; layoutKey: string; ghost: boolean }) {
+  const cfg = MODES[scenery];
+  const gl = useThree((s) => s.gl);
+  const dir = useMemo(() => new THREE.Vector3(...cfg.sunDir).normalize().multiplyScalar(45), [cfg]);
+  useEffect(() => {
+    gl.shadowMap.autoUpdate = false;
+    gl.shadowMap.needsUpdate = true;
+    const id = setTimeout(() => (gl.shadowMap.needsUpdate = true), 120);
+    return () => clearTimeout(id);
+  }, [gl, scenery, layoutKey, ghost]);
+  return (
+    <>
+      <ambientLight intensity={cfg.ambient} />
+      <hemisphereLight args={[cfg.hemiSky, cfg.hemiGround, cfg.hemiIntensity]} />
+      <directionalLight
+        position={dir.toArray()}
+        intensity={cfg.sunIntensity}
+        color={cfg.sunColor}
+        castShadow
+        shadow-mapSize={[2048, 2048]}
+        shadow-camera-left={-14}
+        shadow-camera-right={14}
+        shadow-camera-top={14}
+        shadow-camera-bottom={-14}
+        shadow-camera-near={1}
+        shadow-camera-far={110}
+        shadow-bias={-0.0006}
+        shadow-normalBias={0.03}
+      />
+    </>
+  );
+}
+
+export function BusScene(p: BusSceneProps) {
+  const motion = useRef<Motion>({ offset: 0, own: 0, v: 0, playing: false });
+  const cfg = MODES[p.scenery];
+  const seat = useMemo(() => p.layout.seats.find((s) => s.label === p.selected) ?? null, [p.layout, p.selected]);
+  const inSeat = p.mode === "seat";
+  const layoutKey = `${p.layout.seats.length}-${p.layout.dims.length.toFixed(2)}-${p.layout.dims.width.toFixed(2)}`;
+  const showLabels = !p.hero && !inSeat;
+
+  return (
+    <>
+      <fog key={p.scenery} attach="fog" args={[cfg.skyHorizon, cfg.fogNear, cfg.fogFar]} />
+      <Lights scenery={p.scenery} layoutKey={layoutKey} ghost={p.ghost && !inSeat} />
+      <MotionDriver motion={motion} playing={p.playing} speed={cfg.speed} />
+      <Sky mode={p.scenery} />
+      <Clouds mode={p.scenery} motion={motion} />
+      <Scenery key={p.scenery} mode={p.scenery} motion={motion} />
+      <Traffic key={`t-${p.scenery}`} mode={p.scenery} motion={motion} />
+      <Bus layout={p.layout} motion={motion} ghost={p.ghost && !inSeat} />
+      <Seats
+        layout={p.layout}
+        status={p.status}
+        selected={p.selected}
+        interactive={!p.hero && !inSeat}
+        showLabels={showLabels}
+        onPick={p.onPick}
+      />
+      {!p.hero && <CameraRig dims={p.layout.dims} seat={seat} mode={p.mode} view={p.view} preset={p.preset} />}
+    </>
+  );
+}
