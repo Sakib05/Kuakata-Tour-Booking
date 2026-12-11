@@ -4,7 +4,7 @@ import { ACADEMIC_YEARS, PASSENGER_SEATS, buildLayout } from "@/lib/layout";
 const clean = (s: string) => s.replace(/\s+/g, " ").trim();
 
 export const bookingInputSchema = z.object({
-  seatLabel: z.string().trim().min(1).max(12),
+  seatLabel: z.string().trim().toUpperCase().regex(/^[A-Z][0-9]{1,2}$/, "Invalid seat number"),
   studentName: z
     .string()
     .transform(clean)
@@ -47,7 +47,6 @@ export const configSchema = z
     leftSeats: z.number().int().min(0).max(3),
     rightSeats: z.number().int().min(0).max(3),
     backRowSeats: z.number().int().min(0).max(7),
-    numbering: z.enum(["row-letter", "sequential"]),
     allowMultiple: z.boolean(),
     blockedSeats: z.array(z.string().max(12)).max(200),
   })

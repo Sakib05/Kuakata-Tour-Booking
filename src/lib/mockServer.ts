@@ -15,7 +15,6 @@ import {
   DEFAULT_CONFIG,
   type BusConfig,
   type Gender,
-  type Numbering,
 } from "./layout";
 import type { SeatsPayload } from "./types";
 import { bookingInputSchema, configSchema, type BookingInput } from "./validation";
@@ -63,18 +62,18 @@ let memory: Db | null = null;
 function seed(): Db {
   // A handful of demo bookings (explicit genders) so the coach is not empty on first launch.
   const demo: [string, string, string, Gender][] = [
-    ["3", "Rahim Uddin", "2301003", "male"],
-    ["4", "Nusrat Jahan", "2301004", "female"],
-    ["7", "Tanvir Ahmed", "2301007", "male"],
-    ["8", "Sumaiya Akter", "2301008", "female"],
-    ["13", "Arif Hossain", "2301013", "male"],
-    ["14", "Mim Chowdhury", "2301014", "female"],
-    ["22", "Imran Khan", "2301022", "male"],
-    ["25", "Farzana Islam", "2301025", "female"],
-    ["26", "Sabbir Rahman", "2301026", "male"],
-    ["34", "Tasnia Haque", "2301034", "female"],
-    ["42", "Mehedi Hasan", "2301042", "male"],
-    ["44", "Rubaiya Sultana", "2301044", "female"],
+    ["A3", "Rahim Uddin", "2301003", "male"],
+    ["A4", "Nusrat Jahan", "2301004", "female"],
+    ["B3", "Tanvir Ahmed", "2301007", "male"],
+    ["B4", "Sumaiya Akter", "2301008", "female"],
+    ["D1", "Arif Hossain", "2301013", "male"],
+    ["D2", "Mim Chowdhury", "2301014", "female"],
+    ["F2", "Imran Khan", "2301022", "male"],
+    ["G1", "Farzana Islam", "2301025", "female"],
+    ["G2", "Sabbir Rahman", "2301026", "male"],
+    ["I2", "Tasnia Haque", "2301034", "female"],
+    ["K2", "Mehedi Hasan", "2301042", "male"],
+    ["K4", "Rubaiya Sultana", "2301044", "female"],
   ];
   const years = ["1st Year", "2nd Year", "3rd Year", "4th Year"];
   const bookings: BookingRow[] = demo.map(([seatLabel, studentName, rollNumber, gender], i) => ({
@@ -90,7 +89,29 @@ function seed(): Db {
     createdAt: new Date(Date.now() - (demo.length - i) * 3_600_000).toISOString(),
     cancelledAt: null,
   }));
-  return { v: 2, config: { ...DEFAULT_CONFIG }, bookings, nextId: bookings.length + 1 };
+  return { v: 3, config: { ...DEFAULT_CONFIG }, bookings, nextId: bookings.length + 1 };
+}
+
+/**
+ * v2 databases (saved by earlier versions of the app) used numeric seat labels ("1", "2", … or "1A", "1B", …).
+ * Re-label them by physical seat position so every booking stays in the very same seat.
+ */
+function migrateV2(d: Db & { config: BusConfig & { numbering?: string } }): Db {
+  const { numbering, ...config } = d.config;
+  const seats = buildLayout(config as BusConfig).seats;
+  const legacy = new Map<string, string>();
+  seats.forEach((s, i) => {
+    const old = numbering === "row-letter" ? `${s.row}${String.fromCharCode(65 + s.col)}` : String(i + 1);
+    legacy.set(old, s.label);
+  });
+  const remap = (l: string) => legacy.get(l) ?? l;
+  for (const b of d.bookings) b.seatLabel = remap(b.seatLabel);
+  return {
+    v: 3,
+    nextId: d.nextId,
+    bookings: d.bookings,
+    config: { ...(config as BusConfig), blockedSeats: (config.blockedSeats ?? []).map(remap) },
+  };
 }
 
 function load(): Db {
@@ -99,9 +120,10 @@ function load(): Db {
     const raw = localStorage.getItem(KEY);
     if (raw) {
       const d = JSON.parse(raw) as Db;
-      if (d && d.v === 2 && Array.isArray(d.bookings) && d.config) {
-        memory = d;
-        return d;
+      if (d && (d.v === 2 || d.v === 3) && Array.isArray(d.bookings) && d.config) {
+        memory = d.v === 2 ? migrateV2(d) : d;
+        if (d.v === 2) save();
+        return memory;
       }
     }
   } catch {
@@ -223,7 +245,7 @@ function saveConfig(next: BusConfig) {
       `This layout would remove or block seats that are already booked: ${conflicts.slice(0, 6).join(", ")}${conflicts.length > 6 ? "…" : ""}. Move or cancel those bookings first.`,
     );
   for (const c of changes) c.b.seatLabel = c.to;
-  db.config = { ...next, blockedSeats: blocked, numbering: next.numbering as Numbering };
+  db.config = { ...next, blockedSeats: blocked };
   save();
   return { remapped: changes.length };
 }

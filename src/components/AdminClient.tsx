@@ -566,10 +566,7 @@ function LayoutTab({ data, reload, note }: { data: AdminData; reload: () => void
         <div className="grid gap-4 sm:grid-cols-2">
           <div>
             <label className="label">Seat numbering</label>
-            <select className="field" value={d.numbering} onChange={(e) => upd({ numbering: e.target.value as BusConfig["numbering"] })}>
-              <option value="row-letter">Row + letter (1A, 1B, 2A…)</option>
-              <option value="sequential">Sequential (1, 2, 3…)</option>
-            </select>
+            <p className="field flex items-center text-sm text-slate-300">Row letter + seat (A1, A2 … B1, B2 …)</p>
           </div>
           <label className="flex cursor-pointer items-center gap-3 self-end rounded-xl border border-white/10 bg-white/5 px-4 py-3 text-sm">
             <input type="checkbox" className="h-5 w-5 accent-[#e3b95a]" checked={d.allowMultiple} onChange={(e) => upd({ allowMultiple: e.target.checked })} />
@@ -601,7 +598,7 @@ function LayoutTab({ data, reload, note }: { data: AdminData; reload: () => void
           <button className="btn btn-ghost" disabled={!dirty} onClick={() => setD(data.config)}>
             Discard changes
           </button>
-          <span className="text-xs text-slate-500">The coach must always have exactly 45 passenger seats (driver not included). Existing bookings stay in the same physical seat when numbering changes.</span>
+          <span className="text-xs text-slate-500">The coach must always have exactly 45 passenger seats (driver not included). Existing bookings stay in the same physical seat when the layout changes.</span>
         </div>
       </div>
 

@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo } from "react";
-import { buildLayout, STATUS_COLORS, type BusConfig, type Gender, type SeatDef, type SeatVisual } from "@/lib/layout";
+import { buildLayout, rowLetter, STATUS_COLORS, type BusConfig, type Gender, type SeatDef, type SeatVisual } from "@/lib/layout";
 
 /**
  * Flat seat map. Used as WebGL fallback, as an alternative view on the booking
@@ -83,7 +83,7 @@ export function SeatMap2D({
               ) : (
                 <>
                   <div className="flex gap-1.5">{left.map((s) => <Btn key={s.key} s={s} />)}</div>
-                  <div className={`grid place-items-center text-[10px] text-slate-500 ${compact ? "w-6" : "w-8"}`}>{row}</div>
+                  <div className={`grid place-items-center text-[10px] text-slate-500 ${compact ? "w-6" : "w-8"}`}>{rowLetter(row)}</div>
                   <div className="flex gap-1.5">{right.map((s) => <Btn key={s.key} s={s} />)}</div>
                 </>
               )}

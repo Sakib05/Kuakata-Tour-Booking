@@ -9,25 +9,28 @@ import { hasWebGL } from "@/lib/webgl";
 import { BookingModal } from "./BookingModal";
 import { Loader } from "./Loader";
 import { Legend, SeatMap2D } from "./SeatMap2D";
+import { ViewMenu } from "./ViewMenu";
 import type { PresetName, ViewName } from "./three/CameraRig";
 import { MODES, type SceneryMode } from "./three/scenery";
 
 const BusCanvas = dynamic(() => import("./three/BusCanvas"), { ssr: false });
 
-const PRESETS: { id: PresetName; label: string }[] = [
-  { id: "default", label: "3D view" },
-  { id: "top", label: "Top" },
-  { id: "left", label: "Left" },
-  { id: "right", label: "Right" },
-  { id: "front", label: "Front" },
-  { id: "rear", label: "Rear" },
+// Outside the bus (full-bus overview) camera angles — all reachable from the single "Camera View" menu.
+const PRESETS: { id: PresetName; label: string; icon: string }[] = [
+  { id: "default", label: "3D view", icon: "🧊" },
+  { id: "top", label: "Top", icon: "⬆️" },
+  { id: "left", label: "Left", icon: "⬅️" },
+  { id: "right", label: "Right", icon: "➡️" },
+  { id: "front", label: "Front", icon: "🚌" },
+  { id: "rear", label: "Rear", icon: "🔙" },
 ];
 
-const VIEWS: { id: ViewName; label: string }[] = [
-  { id: "front", label: "Front" },
-  { id: "left", label: "Left window" },
-  { id: "right", label: "Right window" },
-  { id: "interior", label: "Interior" },
+// Seat (first-person) camera angles — same single menu while experiencing a seat.
+const VIEWS: { id: ViewName; label: string; icon: string }[] = [
+  { id: "front", label: "Front", icon: "👀" },
+  { id: "left", label: "Left window", icon: "◀️" },
+  { id: "right", label: "Right window", icon: "▶️" },
+  { id: "interior", label: "Interior", icon: "🪑" },
 ];
 
 const NO_GENDERS: Record<string, Gender> = {};
@@ -49,8 +52,6 @@ export function BookingExperience() {
   const [view, setView] = useState<{ name: ViewName; n: number }>({ name: "front", n: 0 });
   const [preset, setPreset] = useState<{ name: PresetName; n: number }>({ name: "default", n: 0 });
   const [ghost, setGhost] = useState(true);
-  const [playing, setPlaying] = useState(false);
-  const [everPlayed, setEverPlayed] = useState(false);
   const [scenery, setScenery] = useState<SceneryMode>("countryside");
   const [muted, setMuted] = useState(false);
   const [toast, setToast] = useState<{ msg: string; tone: "info" | "error" } | null>(null);
@@ -96,7 +97,6 @@ export function BookingExperience() {
       setSelected(null);
       setMode("overview");
       setBooking(false);
-      setPlaying(false);
       audio.current?.setPlaying(false);
       if (taken) flash(`Seat ${selected} was just reserved by someone else.`, "error");
     }
@@ -117,22 +117,15 @@ export function BookingExperience() {
     setViewMode("3d");
     setMode("seat");
     setView((v) => ({ name: "front", n: v.n + 1 }));
+    // The bus is already moving on its own; entering a seat (a user gesture) just adds the ambient journey sound.
+    audio.current?.start();
+    audio.current?.setMuted(muted);
+    audio.current?.setIntensity(MODES[scenery].speed / 26);
+    audio.current?.setPlaying(true);
   };
   const exitSeat = () => {
     setMode("overview");
-    setPlaying(false);
     audio.current?.setPlaying(false);
-  };
-  const toggleJourney = () => {
-    const next = !playing;
-    if (next) {
-      audio.current?.start();
-      audio.current?.setMuted(muted);
-      audio.current?.setIntensity(MODES[scenery].speed / 26);
-      setEverPlayed(true);
-    }
-    audio.current?.setPlaying(next);
-    setPlaying(next);
   };
   const changeScenery = (s: SceneryMode) => {
     setScenery(s);
@@ -162,7 +155,7 @@ export function BookingExperience() {
             mode={inSeat ? "seat" : "overview"}
             view={view}
             preset={preset}
-            playing={playing}
+            playing
             scenery={scenery}
             ghost={ghost}
             onPick={onPick}
@@ -228,15 +221,21 @@ export function BookingExperience() {
         {!inSeat && (
           <div className="mt-3 space-y-2">
             {showCanvas && (
-              <div className="no-scrollbar pointer-events-auto -mx-3 flex gap-2 overflow-x-auto px-3 sm:mx-0 sm:px-0">
-                {PRESETS.map((p) => (
-                  <button key={p.id} className="chip glass" data-active={false} onClick={() => setPreset((c) => ({ name: p.id, n: c.n + 1 }))}>
-                    {p.label}
-                  </button>
-                ))}
-                <button className="chip glass" data-active={ghost} onClick={() => setGhost((g) => !g)} aria-pressed={ghost}>
-                  {ghost ? "Roof: see-through" : "Roof: solid"}
-                </button>
+              <div className="pointer-events-auto">
+                <ViewMenu
+                  options={PRESETS}
+                  active={preset.name}
+                  onSelect={(id) => setPreset((c) => ({ name: id, n: c.n + 1 }))}
+                  toggles={[
+                    {
+                      id: "roof",
+                      icon: ghost ? "🏠" : "🔍",
+                      label: ghost ? "Roof: make solid" : "Roof: make see-through",
+                      checked: ghost,
+                      onToggle: () => setGhost((g) => !g),
+                    },
+                  ]}
+                />
               </div>
             )}
             <div className="glass pointer-events-auto inline-block rounded-2xl px-3 py-2">
@@ -307,29 +306,12 @@ export function BookingExperience() {
                   <p className="truncate text-[11px] font-semibold uppercase tracking-[0.2em] text-slate-400">Seat {seat.label} · {seat.short}</p>
                   <p className="text-xs text-slate-500">Drag to look around · pinch to zoom</p>
                 </div>
-                <button className="btn btn-gold btn-sm shrink-0" onClick={() => setBooking(true)}>
-                  Book seat {seat.label}
-                </button>
               </div>
 
-              <div className="grid grid-cols-4 gap-1.5 rounded-2xl bg-black/30 p-1">
-                {VIEWS.map((v) => (
-                  <button
-                    key={v.id}
-                    onClick={() => setView((c) => ({ name: v.id, n: c.n + 1 }))}
-                    className={`rounded-xl px-1 py-2.5 text-[11px] font-bold leading-tight transition sm:text-xs ${view.name === v.id ? "bg-white text-ink" : "text-slate-300 hover:bg-white/10"}`}
-                  >
-                    {v.label}
-                  </button>
-                ))}
-              </div>
+              <ViewMenu options={VIEWS} active={view.name} onSelect={(id) => setView((c) => ({ name: id, n: c.n + 1 }))} placement="up" />
 
-              <button
-                onClick={toggleJourney}
-                className={`btn w-full py-3.5 ${playing ? "btn-ghost" : "btn-blue"}`}
-                aria-pressed={playing}
-              >
-                {playing ? "⏸ Pause journey" : everPlayed ? "▶ Resume journey" : "▶ Start Journey View"}
+              <button className="btn btn-gold w-full py-3.5" onClick={() => setBooking(true)}>
+                Book Seat
               </button>
 
               <div className="no-scrollbar -mx-1 flex gap-2 overflow-x-auto px-1">
