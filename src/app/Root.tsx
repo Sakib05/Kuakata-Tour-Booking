@@ -1,12 +1,8 @@
 "use client";
 
 import App from "@/App";
-import { installMockApi } from "@/lib/mockApi";
 
-// Answers the app's /api/seats, /api/bookings, … calls from the browser (see lib/mockServer.ts).
-// This module is only ever loaded client-side (ssr: false in ClientRoot), before <App/> renders.
-installMockApi();
-
+// All /api/... calls now go to the real Next.js + PostgreSQL backend (src/app/api, src/server).
 export default function Root() {
   return <App />;
 }

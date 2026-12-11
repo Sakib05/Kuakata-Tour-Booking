@@ -1,8 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { ACADEMIC_YEARS, buildLayout, DEFAULT_CONFIG, type BusConfig, type Gender } from "@/lib/layout";
-import { downloadExport } from "@/lib/mockServer";
+import { buildLayout, DEFAULT_CONFIG, type BusConfig, type Gender } from "@/lib/layout";
+import { api, downloadBookingsCsv } from "@/lib/adminApi";
+import { CodesTab } from "./BookingCodesAdmin";
 import { GenderPicker } from "./GenderPicker";
 import { Legend, SeatMap2D } from "./SeatMap2D";
 
@@ -10,35 +11,22 @@ interface AdminBooking {
   id: number;
   reference: string;
   seatLabel: string;
-  studentName: string;
-  rollNumber: string;
-  academicYear: string;
+  passengerName: string;
   gender: Gender;
   phone: string | null;
   createdAt: string;
+  /** masked booking code used for this booking (null for manual reservations) */
+  code: string | null;
 }
-type StudentForm = { studentName: string; rollNumber: string; academicYear: string; gender: Gender | ""; phone: string };
+type StudentForm = { passengerName: string; gender: Gender | ""; phone: string };
 interface AdminData {
+  admin?: string;
   config: BusConfig;
   stats: { total: number; booked: number; available: number; blocked: number; cancelled: number };
   bookings: AdminBooking[];
 }
 
-async function api(path: string, method = "GET", body?: unknown) {
-  const r = await fetch(path, {
-    method,
-    headers: body ? { "Content-Type": "application/json" } : undefined,
-    body: body ? JSON.stringify(body) : undefined,
-    cache: "no-store",
-  });
-  let json: { error?: string; [k: string]: unknown } = {};
-  try {
-    json = await r.json();
-  } catch {}
-  return { ok: r.ok, status: r.status, json };
-}
-
-type Tab = "bookings" | "map" | "layout";
+type Tab = "bookings" | "codes" | "map" | "layout";
 
 export function AdminClient() {
   const [auth, setAuth] = useState<"loading" | "out" | "in">("loading");
@@ -78,6 +66,7 @@ export function AdminClient() {
         <div>
           <p className="text-[11px] font-semibold uppercase tracking-[0.26em] text-gold">Admin panel</p>
           <h1 className="font-display text-2xl text-white sm:text-3xl">Kuakata Tour 2026 · Bookings</h1>
+          {data.admin && <p className="mt-0.5 text-xs text-slate-400">Signed in as {data.admin}</p>}
         </div>
         <button
           className="btn btn-ghost btn-sm"
@@ -109,6 +98,7 @@ export function AdminClient() {
         {(
           [
             ["bookings", "Bookings"],
+            ["codes", "Booking Codes"],
             ["map", "Seat map"],
             ["layout", "Bus layout"],
           ] as [Tab, string][]
@@ -127,6 +117,7 @@ export function AdminClient() {
 
       <div className="mt-5">
         {tab === "bookings" && <BookingsTab data={data} reload={load} note={note} />}
+        {tab === "codes" && <CodesTab note={note} />}
         {tab === "map" && <MapTab data={data} reload={load} note={note} />}
         {tab === "layout" && <LayoutTab data={data} reload={load} note={note} />}
       </div>
@@ -137,6 +128,7 @@ export function AdminClient() {
 /* ------------------------------- Login ------------------------------- */
 
 function Login({ onDone }: { onDone: () => void }) {
+  const [user, setUser] = useState("");
   const [pw, setPw] = useState("");
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
@@ -148,7 +140,7 @@ function Login({ onDone }: { onDone: () => void }) {
           e.preventDefault();
           setBusy(true);
           setErr("");
-          const r = await api("/api/admin/login", "POST", { password: pw });
+          const r = await api("/api/admin/login", "POST", { username: user, password: pw });
           setBusy(false);
           if (r.ok) onDone();
           else setErr((r.json.error as string) ?? "Login failed");
@@ -156,12 +148,16 @@ function Login({ onDone }: { onDone: () => void }) {
       >
         <p className="text-[11px] font-semibold uppercase tracking-[0.26em] text-gold">Organisers only</p>
         <h1 className="mt-1 font-display text-3xl text-white">Admin login</h1>
-        <label className="label mt-6" htmlFor="pw">
+        <label className="label mt-6" htmlFor="un">
+          Username
+        </label>
+        <input id="un" className="field" value={user} onChange={(e) => setUser(e.target.value)} autoFocus autoComplete="username" autoCapitalize="none" spellCheck={false} />
+        <label className="label mt-4" htmlFor="pw">
           Password
         </label>
-        <input id="pw" type="password" className="field" value={pw} onChange={(e) => setPw(e.target.value)} autoFocus autoComplete="current-password" />
+        <input id="pw" type="password" className="field" value={pw} onChange={(e) => setPw(e.target.value)} autoComplete="current-password" />
         {err && <p className="mt-3 text-sm text-red-300">{err}</p>}
-        <button className="btn btn-gold mt-5 w-full" disabled={busy || !pw}>
+        <button className="btn btn-gold mt-5 w-full" disabled={busy || !pw || !user}>
           {busy ? "Checking…" : "Sign in"}
         </button>
       </form>
@@ -194,28 +190,13 @@ function StudentFields({
   set,
 }: {
   v: StudentForm;
-  set: (k: "studentName" | "rollNumber" | "academicYear" | "gender" | "phone", val: string) => void;
+  set: (k: "passengerName" | "gender" | "phone", val: string) => void;
 }) {
   return (
     <div className="space-y-3">
       <div>
-        <label className="label">Student name</label>
-        <input className="field" value={v.studentName} onChange={(e) => set("studentName", e.target.value)} maxLength={80} />
-      </div>
-      <div className="grid grid-cols-2 gap-3">
-        <div>
-          <label className="label">Roll number</label>
-          <input className="field" value={v.rollNumber} onChange={(e) => set("rollNumber", e.target.value)} maxLength={20} />
-        </div>
-        <div>
-          <label className="label">Academic year</label>
-          <select className="field" value={v.academicYear} onChange={(e) => set("academicYear", e.target.value)}>
-            <option value="">Select…</option>
-            {ACADEMIC_YEARS.map((y) => (
-              <option key={y}>{y}</option>
-            ))}
-          </select>
-        </div>
+        <label className="label">Passenger name</label>
+        <input className="field" value={v.passengerName} onChange={(e) => set("passengerName", e.target.value)} maxLength={80} />
       </div>
       <GenderPicker value={v.gender} onChange={(g) => set("gender", g)} id="adm-gender" />
       <div>
@@ -238,7 +219,7 @@ function useAvailable(data: AdminData) {
 function ManualReserve({ data, seat, onClose, reload, note }: { data: AdminData; seat?: string; onClose: () => void; reload: () => void; note: Note }) {
   const available = useAvailable(data);
   const [seatLabel, setSeatLabel] = useState(seat ?? available[0]?.label ?? "");
-  const [f, setF] = useState<StudentForm>({ studentName: "", rollNumber: "", academicYear: "", gender: "", phone: "" });
+  const [f, setF] = useState<StudentForm>({ passengerName: "", gender: "", phone: "" });
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   return (
@@ -263,7 +244,7 @@ function ManualReserve({ data, seat, onClose, reload, note }: { data: AdminData;
           const r = await api("/api/admin/bookings", "POST", { seatLabel, ...f });
           setBusy(false);
           if (r.ok) {
-            note(`Seat ${seatLabel} reserved for ${f.studentName}.`);
+            note(`Seat ${seatLabel} reserved for ${f.passengerName}.`);
             reload();
             onClose();
           } else setErr((r.json.error as string) ?? "Failed");
@@ -280,7 +261,7 @@ function ChangeSeat({ data, booking, onClose, reload, note }: { data: AdminData;
   const [seat, setSeat] = useState(available[0]?.label ?? "");
   const [err, setErr] = useState("");
   return (
-    <Modal title={`Change seat — ${booking.studentName}`} onClose={onClose}>
+    <Modal title={`Change seat — ${booking.passengerName}`} onClose={onClose}>
       <p className="mb-3 text-sm text-slate-400">
         Currently in seat <b className="text-white">{booking.seatLabel}</b>. Move to:
       </p>
@@ -299,7 +280,7 @@ function ChangeSeat({ data, booking, onClose, reload, note }: { data: AdminData;
         onClick={async () => {
           const r = await api(`/api/admin/bookings/${booking.id}`, "PATCH", { seatLabel: seat });
           if (r.ok) {
-            note(`${booking.studentName} moved to seat ${seat}.`);
+            note(`${booking.passengerName} moved to seat ${seat}.`);
             reload();
             onClose();
           } else setErr((r.json.error as string) ?? "Failed");
@@ -312,7 +293,7 @@ function ChangeSeat({ data, booking, onClose, reload, note }: { data: AdminData;
 }
 
 function EditBooking({ booking, onClose, reload, note }: { booking: AdminBooking; onClose: () => void; reload: () => void; note: Note }) {
-  const [f, setF] = useState<StudentForm>({ studentName: booking.studentName, rollNumber: booking.rollNumber, academicYear: booking.academicYear, gender: booking.gender, phone: booking.phone ?? "" });
+  const [f, setF] = useState<StudentForm>({ passengerName: booking.passengerName, gender: booking.gender, phone: booking.phone ?? "" });
   const [err, setErr] = useState("");
   return (
     <Modal title={`Edit details — seat ${booking.seatLabel}`} onClose={onClose}>
@@ -336,7 +317,7 @@ function EditBooking({ booking, onClose, reload, note }: { booking: AdminBooking
 }
 
 async function cancelBooking(b: AdminBooking, reload: () => void, note: Note) {
-  if (!window.confirm(`Cancel the reservation of ${b.studentName} (${b.rollNumber}) for seat ${b.seatLabel}? The seat becomes available again.`)) return;
+  if (!window.confirm(`Cancel the reservation of ${b.passengerName} for seat ${b.seatLabel}? The seat becomes available again.`)) return;
   const r = await api(`/api/admin/bookings/${b.id}`, "DELETE");
   if (r.ok) {
     note(`Reservation for seat ${b.seatLabel} cancelled.`);
@@ -348,32 +329,25 @@ async function cancelBooking(b: AdminBooking, reload: () => void, note: Note) {
 
 function BookingsTab({ data, reload, note }: { data: AdminData; reload: () => void; note: Note }) {
   const [q, setQ] = useState("");
-  const [year, setYear] = useState("");
   const [modal, setModal] = useState<null | { type: "manual" } | { type: "move" | "edit"; b: AdminBooking }>(null);
 
   const order = useMemo(() => new Map(buildLayout(data.config).seats.map((s, i) => [s.label, i])), [data.config]);
   const rows = useMemo(() => {
     const t = q.trim().toLowerCase();
     return data.bookings
-      .filter((b) => (!year || b.academicYear === year) && (!t || [b.studentName, b.rollNumber, b.seatLabel, b.reference, b.phone ?? ""].some((x) => x.toLowerCase().includes(t))))
+      .filter((b) => (!t || [b.passengerName, b.seatLabel, b.reference, b.phone ?? ""].some((x) => x.toLowerCase().includes(t))))
       .sort((a, b) => (order.get(a.seatLabel) ?? 999) - (order.get(b.seatLabel) ?? 999));
-  }, [data.bookings, q, year, order]);
+  }, [data.bookings, q, order]);
 
   return (
     <div>
       <div className="flex flex-col gap-3 sm:flex-row">
-        <input className="field sm:max-w-xs" placeholder="Search name, roll, seat, reference…" value={q} onChange={(e) => setQ(e.target.value)} />
-        <select className="field sm:max-w-[11rem]" value={year} onChange={(e) => setYear(e.target.value)}>
-          <option value="">All years</option>
-          {ACADEMIC_YEARS.map((y) => (
-            <option key={y}>{y}</option>
-          ))}
-        </select>
+        <input className="field sm:max-w-xs" placeholder="Search name, seat, reference…" value={q} onChange={(e) => setQ(e.target.value)} />
         <div className="flex flex-1 gap-2 sm:justify-end">
           <button className="btn btn-gold" onClick={() => setModal({ type: "manual" })}>
             + Manual reserve
           </button>
-          <button className="btn btn-ghost" onClick={downloadExport}>
+          <button className="btn btn-ghost" onClick={() => downloadBookingsCsv().catch(() => note("Export failed.", false))}>
             ⬇ Export CSV
           </button>
         </div>
@@ -384,10 +358,10 @@ function BookingsTab({ data, reload, note }: { data: AdminData; reload: () => vo
       </p>
 
       <div className="glass mt-2 overflow-x-auto rounded-2xl">
-        <table className="w-full min-w-[860px] text-left text-sm">
+        <table className="w-full min-w-[900px] text-left text-sm">
           <thead className="text-[11px] uppercase tracking-wider text-slate-400">
             <tr className="border-b border-white/10">
-              {["Seat", "Student", "Gender", "Roll", "Year", "Phone", "Reference", ""].map((h) => (
+              {["Seat", "Passenger", "Gender", "Phone", "Booking code", "Reference", ""].map((h) => (
                 <th key={h} className="px-4 py-3 font-semibold">
                   {h}
                 </th>
@@ -397,7 +371,7 @@ function BookingsTab({ data, reload, note }: { data: AdminData; reload: () => vo
           <tbody>
             {rows.length === 0 && (
               <tr>
-                <td colSpan={8} className="px-4 py-10 text-center text-slate-500">
+                <td colSpan={7} className="px-4 py-10 text-center text-slate-500">
                   No bookings match.
                 </td>
               </tr>
@@ -405,11 +379,10 @@ function BookingsTab({ data, reload, note }: { data: AdminData; reload: () => vo
             {rows.map((b) => (
               <tr key={b.id} className="border-b border-white/5 last:border-0 hover:bg-white/[0.03]">
                 <td className="px-4 py-3 font-display text-lg text-gold">{b.seatLabel}</td>
-                <td className="px-4 py-3 font-medium text-white">{b.studentName}</td>
+                <td className="px-4 py-3 font-medium text-white">{b.passengerName}</td>
                 <td className="px-4 py-3">{b.gender === "female" ? "♀ Female" : "♂ Male"}</td>
-                <td className="px-4 py-3">{b.rollNumber}</td>
-                <td className="px-4 py-3">{b.academicYear}</td>
                 <td className="px-4 py-3 text-slate-400">{b.phone ?? "—"}</td>
+                <td className="px-4 py-3 font-mono text-xs text-slate-400">{b.code ?? "Manual"}</td>
                 <td className="px-4 py-3 font-mono text-xs text-slate-400">{b.reference}</td>
                 <td className="px-4 py-3">
                   <div className="flex justify-end gap-1.5">
@@ -442,7 +415,7 @@ function BookingsTab({ data, reload, note }: { data: AdminData; reload: () => vo
 function MapTab({ data, reload, note }: { data: AdminData; reload: () => void; note: Note }) {
   const [pick, setPick] = useState<string | null>(null);
   const [modal, setModal] = useState<null | "manual" | "move" | "edit">(null);
-  const titles = useMemo(() => Object.fromEntries(data.bookings.map((b) => [b.seatLabel, `${b.seatLabel}: ${b.studentName} (${b.rollNumber})`])), [data.bookings]);
+  const titles = useMemo(() => Object.fromEntries(data.bookings.map((b) => [b.seatLabel, `${b.seatLabel}: ${b.passengerName}`])), [data.bookings]);
   const booking = data.bookings.find((b) => b.seatLabel === pick);
   const isBlocked = pick ? data.config.blockedSeats.includes(pick) : false;
   return (
@@ -456,9 +429,9 @@ function MapTab({ data, reload, note }: { data: AdminData; reload: () => void; n
         {pick && booking && (
           <>
             <p className="text-[11px] uppercase tracking-[0.2em] text-slate-400">Seat {pick} · booked</p>
-            <p className="mt-1 font-display text-2xl text-white">{booking.studentName}</p>
+            <p className="mt-1 font-display text-2xl text-white">{booking.passengerName}</p>
             <p className="text-sm text-slate-300">
-              Roll {booking.rollNumber} · {booking.academicYear} · {booking.gender === "female" ? "Female" : "Male"}
+              {booking.gender === "female" ? "Female" : "Male"} · {booking.code ?? "Manual reservation"}
             </p>
             <p className="mt-1 font-mono text-xs text-slate-500">{booking.reference}</p>
             <div className="mt-4 flex flex-wrap gap-2">
@@ -568,12 +541,9 @@ function LayoutTab({ data, reload, note }: { data: AdminData; reload: () => void
             <label className="label">Seat numbering</label>
             <p className="field flex items-center text-sm text-slate-300">Row letter + seat (A1, A2 … B1, B2 …)</p>
           </div>
-          <label className="flex cursor-pointer items-center gap-3 self-end rounded-xl border border-white/10 bg-white/5 px-4 py-3 text-sm">
-            <input type="checkbox" className="h-5 w-5 accent-[#e3b95a]" checked={d.allowMultiple} onChange={(e) => upd({ allowMultiple: e.target.checked })} />
-            <span>
-              Allow one student to book <b>multiple seats</b>
-            </span>
-          </label>
+          <p className="self-end rounded-xl border border-white/10 bg-white/5 px-4 py-3 text-sm text-slate-300">
+            Every passenger booking needs a one-time <b>booking code</b> (one code = one seat). Manage codes in the <b>Booking Codes</b> tab.
+          </p>
         </div>
 
         {err && <p className="rounded-xl border border-red-400/40 bg-red-500/10 p-3 text-sm text-red-200">{err}</p>}

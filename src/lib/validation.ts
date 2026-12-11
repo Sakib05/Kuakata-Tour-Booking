@@ -1,11 +1,11 @@
 import { z } from "zod";
-import { ACADEMIC_YEARS, PASSENGER_SEATS, buildLayout } from "@/lib/layout";
+import { PASSENGER_SEATS, buildLayout } from "@/lib/layout";
 
 const clean = (s: string) => s.replace(/\s+/g, " ").trim();
 
-export const bookingInputSchema = z.object({
+const passengerFields = {
   seatLabel: z.string().trim().toUpperCase().regex(/^[A-Z][0-9]{1,2}$/, "Invalid seat number"),
-  studentName: z
+  passengerName: z
     .string()
     .transform(clean)
     .pipe(
@@ -15,17 +15,6 @@ export const bookingInputSchema = z.object({
         .max(80, "Name is too long")
         .regex(/^[\p{L}\p{M}][\p{L}\p{M}\s.'-]*$/u, "Name contains invalid characters"),
     ),
-  rollNumber: z
-    .string()
-    .transform((s) => s.replace(/\s+/g, "").toUpperCase())
-    .pipe(
-      z
-        .string()
-        .min(1, "Roll number is required")
-        .max(20, "Roll number is too long")
-        .regex(/^[A-Z0-9\-_/]+$/, "Roll number may only contain letters, digits, - _ /"),
-    ),
-  academicYear: z.enum(ACADEMIC_YEARS, { message: "Select a valid academic year" }),
   gender: z.enum(["male", "female"], { message: "Select passenger gender" }),
   phone: z
     .string()
@@ -33,9 +22,23 @@ export const bookingInputSchema = z.object({
     .transform((s) => (s ? s.trim() : ""))
     .pipe(z.string().regex(/^(\+?[0-9][0-9\s-]{6,17})?$/, "Enter a valid phone number"))
     .transform((s) => (s === "" ? null : s)),
+};
+
+/** Passenger booking: seat + passenger details + the one-time booking code issued by the administrator. */
+export const bookingInputSchema = z.object({
+  ...passengerFields,
+  bookingCode: z
+    .string({ message: "Enter your booking code" })
+    .trim()
+    .min(1, "Enter your booking code")
+    .max(40, "That booking code is not valid"),
 });
 
+/** Administrator manual reservation (no code involved). */
+export const adminBookingInputSchema = z.object(passengerFields);
+
 export type BookingInput = z.infer<typeof bookingInputSchema>;
+export type AdminBookingInput = z.infer<typeof adminBookingInputSchema>;
 
 export const configSchema = z
   .object({

@@ -1,47 +1,61 @@
-# Master Prompt 03 — UI refinement, 3D experience & performance
+# Master Prompt 04 — First-person 360° look-around + one-time booking codes
 
-Base: https://github.com/Sakib05/Kuakata-Tour-Booking (`main`, commit a645e6c). Nothing was rebuilt from scratch.
-(The repository contains the full source but no `kuakata-3d-bus-booking.zip`; the committed source was used.)
+Base: https://github.com/Sakib05/Kuakata-Tour-Booking (`main`, commit `8213ac4`). Nothing was rebuilt from scratch; the 3D bus,
+scenery, characters, branding, Camera View menu, 2D map, landing page and admin panel are the original code.
+The previous change log is kept in `CHANGES_V3.md`. A pristine copy of the original source is in
+`public/Kuakata-Tour-Booking-Original-Backup-8213ac4.zip` (and in git history at commit 8213ac4).
 
-## What changed
-1. **Homepage** – removed the Total / Booked / Available cards and the "Live seat status" bar. The legend and live counts remain inside the booking screen.
-2. **Explore section** – removed the journey chips (Green Countryside, Rural Village, Highway, Sunset). The journey is fixed to the countryside scene; the 3D bus, camera menu and seat experience are untouched.
-3. **Seat exploration swipe** (`three/CameraRig.tsx`, `BookingExperience.tsx`)
-   - Horizontal swipe / mouse-drag: left = next seat, right = previous seat. Order is row by row, left to right; unavailable seats are skipped.
-   - Axis-locked gesture recogniser (touch + mouse via Pointer Events, `touch-action: none`), distance/flick thresholds, one seat per gesture, 380 ms cooldown, first/last seat boundaries with a rubber-band bounce.
-   - Camera follows with a critically-damped spring (velocity preserved when re-targeted), arcs over the passengers' heads between seats, finger "pull" feedback while dragging.
-   - Extras: Prev / Next buttons with a "C2 6 / 33" counter, ← → keys, trackpad two-finger swipe, vertical drag = tilt, pinch / wheel = zoom.
-   - The bus / scenery motion loop is independent and never reset by navigation. The seat ahead now scales away/back instead of unmounting (no pop/flicker), and seat changes no longer trigger a shadow-map rebuild.
-4. **Bus branding** (`three/Bus.tsx`) – `SATKHIRA GOVT COLLAGE ★ ACCOUNTING DEPARTMENT` painted into a 3072-px texture on a decal attached to the bus body on BOTH sides (lit PBR material, vector ★, drop-shadowed cream lettering on the green/gold livery band). Verified from the Left and Right camera views.
-5. **Performance** – see below.
+## Feature 1 — first-person 360° look-around (`src/components/three/CameraRig.tsx`)
+* Inside "Experience This Seat" the camera sits at the passenger's eye (seat x/z, floor + 1.3 m) and **only its yaw/pitch change**.
+* Touch / mouse drag via Pointer Events on the existing R3F canvas (no second camera, no second render loop):
+  drag left = look left, right = right, up = up, down = down. 1 px of finger ≈ 1.2 px of scene (scaled by FOV), damped with a
+  critically-damped spring (70 ms) so it is smooth, and it **stops where the finger is released** (no inertia, no recentering).
+* Limits: yaw ±149° from straight ahead, pitch −54° … +60°. Pinch / wheel = zoom (FOV only). Arrow keys also look around.
+* `touch-action: none` + a non-passive `touchmove` guard on the canvas only: no page scroll while dragging the 3D view, normal
+  scrolling everywhere else. Multi-touch pinch hand-over does not jump.
+* Seat swipe-navigation was removed (it was the previous behaviour; this feature is explicitly *not* seat-to-seat). Seats are still changed with
+  the Prev / Next buttons; the camera glides to the new seat's eye position and **keeps the current look direction**.
+* The Camera View menu keeps its 4 entries (Front, Left window, Right window, and "Look back" — which replaced "Interior", because
+  the interior view put the camera in the aisle, outside the passenger's seat position). Each turns the head from the seat.
+* The bus / scenery motion loop is untouched and keeps running while looking around.
 
-## Performance work
-| Area | Before | After |
-|---|---|---|
-| First paint | blank until JS ran | branded splash is in the prerendered HTML |
-| Route code | one bundle with booking, ticket, admin | `React.lazy` per route; booking/3D chunks prefetched on hover / idle |
-| zod + mock API | in the entry bundle | `lib/mockApi.ts` bridge, mock server loaded lazily |
-| Seats | 45 × (2-3 meshes) + 45 label canvases | 1 InstancedMesh per status + 1 merged label atlas |
-| Wheels | 6 × 8 meshes, per-wheel geometry/material | 6 × 3 meshes, shared geometry/material |
-| Lights (hero) | 3 interior point lights | none (exterior-only shot) |
-| Shadow map | 2048² everywhere | 1024² on touch devices |
-| Loader | lifted at WebGL context creation (scene still compiling) | lifts after `compileAsync` + 2 painted frames (7 s safety timeout) |
-| Resolution | fixed DPR | adaptive DPR governor (down to 0.75 when FPS < 38) |
-| Re-renders | Bus / Seats / BusScene re-rendered with parent | `memo`, stable callbacks |
+## Feature 2 — admin-generated one-time booking codes (real backend)
+The original app ran on a browser `localStorage` mock server. That is replaced by a real **Next.js route-handler API + PostgreSQL (Drizzle)**;
+`src/lib/mockServer.ts` / `mockApi.ts` are gone and the UI talks to `/api/...` unchanged.
 
-Measured with headless Chromium + SwiftShader (software WebGL, so absolute FPS is meaningless — compare relatively):
+* **Passenger flow:** seat → name, gender, booking code (+ optional phone) → server validates → booking confirmed → ticket.
+  Roll number **and academic year** were removed (neither is in the requested data model); `studentName` is now `passengerName`.
+* **Atomic booking** (`src/server/store.ts → createBookingWithCode`): one DB transaction does seat checks, a conditional
+  `UPDATE booking_codes SET status='USED' … WHERE code_hash=$1 AND status='UNUSED'` (row-locked, so only one concurrent request can win),
+  the booking INSERT and the code↔booking link. A partial unique index (`seat_label WHERE booking_status='CONFIRMED'`) makes double-booking a seat
+  impossible; any failure rolls the transaction back, so **a failed booking never consumes a code**.
+  `bookings.booking_code_id` is also unique: one code can never be attached to two bookings.
+* Codes: `KUAKATA-XXXXXX`, 6 chars from a 32-char unambiguous alphabet via `crypto.randomInt` (≈1.07 B combinations), uniqueness enforced by a unique index
+  with retry. Only an **HMAC-SHA256** (keyed with `CODE_HASH_SECRET`) and the last 2 characters are stored, so the full code is shown **once**, at generation
+  (copy all / .txt / .csv). The table shows `KUAKATA-••••92`.
+* Admin panel → **Booking Codes** tab: generate 1–500, filters (All / Unused / Used / Revoked), status, created, used, seat, revoke (UNUSED only).
+  A USED code can never be revoked or reused — even if its booking is cancelled later (the seat is freed, the code stays USED).
+* **Admin auth:** `admins` table (salted scrypt), random 256-bit session token in an `HttpOnly; SameSite=Strict` cookie (only its SHA-256 is stored, 8 h expiry),
+  login throttling, same-origin check on every state-changing request. **Every** `/api/admin/*` route calls `requireAdmin()` on the server.
+  There is **no default admin**: create one with `npm run admin:create`.
+* Brute-force protection on the booking endpoint (15 invalid codes / 10 min / IP → 429; in-memory, per server instance).
+* Manual admin reservations / edits / cancellations / layout editing / CSV export still exist, now server-side. Manual reservations need no code.
 
-| Metric | Before | After |
-|---|---|---|
-| FCP (desktop / mobile) | 544 / 544 ms | 148 / 104 ms |
-| Draw calls / frame (desktop / mobile) | 225 / 227 | 108 / 111 |
-| Long-task blocking, first 8 s (desktop / mobile) | 587 / 1647 ms | 491 / 1109 ms |
-| Relative FPS (desktop / mobile) | 1.8 / 2.5 | 2.5 / 3.8 |
-| JS transferred on `/` (raw) | 1531 KB | 1513 KB (three.js dominates; booking/admin/zod are now deferred) |
+## Database (`src/db/schema.ts`, applied with `npm run db:push`)
+`bus_config`, `admins`, `admin_sessions`, `booking_codes (id, code_hash, code_hint, status, created_at, used_at, revoked_at, booking_id, created_by)`,
+`bookings (id, reference, passenger_name, gender, phone, seat_label, booking_code_id, booking_status, created_at, cancelled_at)`.
+The seat layout (exactly 45 passenger seats, A1, A2, B1 …) is configuration, so `seat_label` is the seat identifier.
 
-Not measured: real Android GPU frame times (no device available).
+## Tested (against a production build, headless Chromium + curl)
+Camera (22 checks, `tests/e2e/camera.mjs`): touch left/right/up/down, mouse left/right/up/down, arrow keys, yaw/pitch limits, position unchanged, no drift after
+release, no page scroll, scenery keeps animating, render loop continues, seat switch → camera at next seat's eye height & look direction kept, exit and re-enter seat mode.
+Booking (API + UI, `tests/e2e/ui.mjs`, `tests/api.sh`): no code / invalid / valid / reused / revoked code, taken seat leaves the code UNUSED, validation failure leaves it UNUSED,
+12 parallel requests with one code → exactly 1 booking, 8 different codes for one seat → exactly 1 booking and 7 codes still UNUSED, DB invariants (no duplicate seat/code),
+non-admin 401 on every admin route, cross-origin rejected, rate limit 429, persistence across a server restart, no roll-number field in the UI.
+Not tested: real iOS/Android devices (touch was simulated through Chrome DevTools touch events); rendering was software WebGL (SwiftShader), so no real-GPU frame rates.
 
 ## Files
-Modified: `src/App.tsx`, `src/app/ClientRoot.tsx`, `src/app/Root.tsx`, `src/components/BookingExperience.tsx`, `src/components/LandingClient.tsx`, `src/components/three/{Bus,BusCanvas,BusScene,CameraRig,HeroCanvas,People,Seats}.tsx`, `src/lib/mockServer.ts`, `next.config.ts`.
-New: `src/components/three/perf.tsx`, `src/lib/mockApi.ts`, `CHANGES.md`, `.env.example`, `.gitignore`.
-`@react-three/drei` is still used (OrbitControls).
+New: `src/db/schema.ts`, `src/server/*`, `src/app/api/**`, `src/components/BookingCodesAdmin.tsx`, `src/lib/adminApi.ts`, `scripts/create-admin.ts`, `scripts/seed-demo.ts`,
+`tests/`, `README.md`, `.env.example`, `CHANGES.md`.
+Modified: `CameraRig.tsx`, `BusScene.tsx`, `BookingExperience.tsx`, `BookingModal.tsx`, `AdminClient.tsx`, `TicketView.tsx`, `Root.tsx`, `validation.ts`, `types.ts`, `package.json` (scripts + deps).
+Removed: `src/lib/mockServer.ts`, `src/lib/mockApi.ts`.

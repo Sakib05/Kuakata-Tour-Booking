@@ -82,11 +82,11 @@ function drawTicket(canvas: HTMLCanvasElement, t: TicketData) {
   };
 
   label("Passenger", 56, 205);
-  value(t.studentName, 56, 252, 44, "#0a1630", 600);
-  label("Roll number", 56, 318);
-  value(t.rollNumber, 56, 360);
-  label("Academic year", 330, 318);
-  value(t.academicYear, 330, 360, 34, "#0a1630", 260);
+  value(t.passengerName, 56, 252, 44, "#0a1630", 600);
+  label("Gender", 56, 318);
+  value(t.gender === "female" ? "Female" : "Male", 56, 360);
+  label("Seat", 330, 318);
+  value(t.seatLabel, 330, 360, 34, "#0a1630", 260);
   label("Bus", 56, 438);
   value(`${t.busName} · ${t.busType}`, 56, 480, 28, "#0a1630", 600);
   label("Bus number", 700, 438);
@@ -183,7 +183,7 @@ export function TicketView({ reference }: { reference: string }) {
       {ok && (
         <div className="no-print rise mb-8 text-center">
           <div className="mx-auto mb-4 grid h-14 w-14 place-items-center rounded-full bg-emerald/20 text-3xl text-[#5fd99a]">✓</div>
-          <h1 className="font-display text-3xl text-white sm:text-4xl">Seat {t.seatLabel} is yours, {t.studentName.split(" ")[0]}.</h1>
+          <h1 className="font-display text-3xl text-white sm:text-4xl">Seat {t.seatLabel} is yours, {t.passengerName.split(" ")[0]}.</h1>
           <p className="mt-2 text-sm text-slate-400">Your booking is confirmed. Save or print your ticket and keep the reference handy.</p>
         </div>
       )}
@@ -202,10 +202,9 @@ export function TicketView({ reference }: { reference: string }) {
         <div className="grid sm:grid-cols-[1fr_260px]">
           <div className="grid grid-cols-2 gap-x-6 gap-y-5 p-6 sm:grid-cols-3 sm:p-10">
             <Field className="col-span-2 sm:col-span-3" label="Passenger" big>
-              {t.studentName}
+              {t.passengerName}
             </Field>
-            <Field label="Roll number">{t.rollNumber}</Field>
-            <Field label="Academic year">{t.academicYear}</Field>
+            <Field label="Seat">{t.seatLabel}</Field>
             <Field label="Gender">{t.gender === "female" ? "Female" : "Male"}</Field>
             <Field label="Destination">Kuakata, Patuakhali</Field>
             <Field className="col-span-2" label="Bus">

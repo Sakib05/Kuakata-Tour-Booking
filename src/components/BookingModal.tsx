@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { ACADEMIC_YEARS, type Gender, type SeatDef } from "@/lib/layout";
+import { type Gender, type SeatDef } from "@/lib/layout";
 import { GenderPicker } from "./GenderPicker";
 
 export function BookingModal({
@@ -15,11 +15,10 @@ export function BookingModal({
   onSuccess: (reference: string) => void;
   onConflict: () => void;
 }) {
-  const [form, setForm] = useState<{ studentName: string; rollNumber: string; academicYear: string; gender: Gender | ""; phone: string }>({
-    studentName: "",
-    rollNumber: "",
-    academicYear: "",
+  const [form, setForm] = useState<{ passengerName: string; gender: Gender | ""; bookingCode: string; phone: string }>({
+    passengerName: "",
     gender: "",
+    bookingCode: "",
     phone: "",
   });
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -39,10 +38,9 @@ export function BookingModal({
 
   const validate = () => {
     const er: Record<string, string> = {};
-    if (form.studentName.trim().length < 2) er.studentName = "Enter your full name";
-    if (!/^[A-Za-z0-9\-_/\s]{1,20}$/.test(form.rollNumber.trim())) er.rollNumber = "Enter a valid roll number";
-    if (!form.academicYear) er.academicYear = "Select your academic year";
+    if (form.passengerName.trim().length < 2) er.passengerName = "Enter the passenger's full name";
     if (!form.gender) er.gender = "Select the passenger's gender";
+    if (!form.bookingCode.trim()) er.bookingCode = "Enter your booking code";
     if (form.phone.trim() && !/^\+?[0-9][0-9\s-]{6,17}$/.test(form.phone.trim())) er.phone = "Enter a valid phone number";
     setErrors(er);
     return Object.keys(er).length === 0;
@@ -67,6 +65,7 @@ export function BookingModal({
       if (j.fields) setErrors(j.fields);
       setFormError(j.error ?? "Booking failed. Please try again.");
       if (j.code === "seat_taken" || j.code === "seat_blocked") onConflict();
+      if (["invalid_code", "code_used", "code_revoked"].includes(j.code)) setErrors((er) => ({ ...er, bookingCode: j.error }));
     } catch {
       setFormError("Network problem. Please check your connection and try again.");
     } finally {
@@ -96,35 +95,34 @@ export function BookingModal({
         <div className="space-y-4">
           <div>
             <label className="label" htmlFor="bn">
-              Student name
+              Passenger name
             </label>
-            <input id="bn" ref={first} className="field" value={form.studentName} onChange={set("studentName")} autoComplete="name" maxLength={80} placeholder="Full name" />
-            {errors.studentName && <p className="mt-1 text-xs text-red-300">{errors.studentName}</p>}
-          </div>
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="label" htmlFor="br">
-                Roll number
-              </label>
-              <input id="br" className="field" value={form.rollNumber} onChange={set("rollNumber")} maxLength={20} placeholder="e.g. 2301045" inputMode="text" autoCapitalize="characters" />
-              {errors.rollNumber && <p className="mt-1 text-xs text-red-300">{errors.rollNumber}</p>}
-            </div>
-            <div>
-              <label className="label" htmlFor="by">
-                Academic year
-              </label>
-              <select id="by" className="field" value={form.academicYear} onChange={set("academicYear")}>
-                <option value="">Select…</option>
-                {ACADEMIC_YEARS.map((y) => (
-                  <option key={y} value={y}>
-                    {y}
-                  </option>
-                ))}
-              </select>
-              {errors.academicYear && <p className="mt-1 text-xs text-red-300">{errors.academicYear}</p>}
-            </div>
+            <input id="bn" ref={first} className="field" value={form.passengerName} onChange={set("passengerName")} autoComplete="name" maxLength={80} placeholder="Full name" />
+            {errors.passengerName && <p className="mt-1 text-xs text-red-300">{errors.passengerName}</p>}
           </div>
           <GenderPicker value={form.gender} onChange={(g) => setForm((f) => ({ ...f, gender: g }))} error={errors.gender} id="bg" />
+          <div>
+            <label className="label" htmlFor="bc">
+              Booking code
+            </label>
+            <input
+              id="bc"
+              className="field font-mono uppercase tracking-widest"
+              value={form.bookingCode}
+              onChange={set("bookingCode")}
+              maxLength={40}
+              placeholder="KUAKATA-XXXXXX"
+              autoComplete="off"
+              autoCapitalize="characters"
+              autoCorrect="off"
+              spellCheck={false}
+            />
+            {errors.bookingCode ? (
+              <p className="mt-1 text-xs text-red-300">{errors.bookingCode}</p>
+            ) : (
+              <p className="mt-1 text-[11px] text-slate-500">One-time code from the tour organisers. Each code books exactly one seat.</p>
+            )}
+          </div>
           <div>
             <label className="label" htmlFor="bp">
               Phone number <span className="font-normal normal-case tracking-normal text-slate-500">(optional)</span>
@@ -141,9 +139,9 @@ export function BookingModal({
         )}
 
         <button type="submit" disabled={busy} className="btn btn-gold mt-6 w-full py-4 text-base">
-          {busy ? "Reserving your seat…" : `Reserve seat ${seat.label}`}
+          {busy ? "Verifying code & reserving…" : `Reserve seat ${seat.label}`}
         </button>
-        <p className="mt-3 text-center text-[11px] text-slate-500">Your details are visible only to the tour organisers.</p>
+        <p className="mt-3 text-center text-[11px] text-slate-500">Your code is only consumed when the booking succeeds. Your details are visible only to the tour organisers.</p>
       </form>
     </div>
   );

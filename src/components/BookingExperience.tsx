@@ -33,7 +33,7 @@ const VIEWS: { id: ViewName; label: string; icon: string }[] = [
   { id: "front", label: "Front", icon: "👀" },
   { id: "left", label: "Left window", icon: "◀️" },
   { id: "right", label: "Right window", icon: "▶️" },
-  { id: "interior", label: "Interior", icon: "🪑" },
+  { id: "interior", label: "Look back", icon: "🔙" },
 ];
 
 const NO_GENDERS: Record<string, Gender> = {};
@@ -155,17 +155,6 @@ export function BookingExperience() {
     audio.current?.setMuted(m);
   };
 
-  const inSeatMode = mode === "seat" && !!seat;
-  useEffect(() => {
-    if (!inSeatMode || booking) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "ArrowRight") navigate(1);
-      else if (e.key === "ArrowLeft") navigate(-1);
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [inSeatMode, booking, navigate]);
-
   const total = data?.stats.total ?? 0;
   const free = data?.stats.available ?? 0;
   const showCanvas = webgl && viewMode === "3d";
@@ -188,7 +177,6 @@ export function BookingExperience() {
             scenery={SCENERY}
             ghost={ghost}
             onPick={onPick}
-            onNavigate={navigate}
             onReady={() => setReady(true)}
             onLost={() => {
               setWebgl(false);
@@ -334,7 +322,7 @@ export function BookingExperience() {
               <div className="flex items-center justify-between gap-3">
                 <div className="min-w-0">
                   <p className="truncate text-[11px] font-semibold uppercase tracking-[0.2em] text-slate-400">Seat {seat.label} · {seat.short}</p>
-                  <p className="text-xs text-slate-500">Swipe ← → to change seat · drag up/down to tilt · pinch to zoom</p>
+                  <p className="text-xs text-slate-500">Drag to look around · pinch or scroll to zoom</p>
                 </div>
               </div>
 

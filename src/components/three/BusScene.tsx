@@ -24,8 +24,6 @@ export interface BusSceneProps {
   scenery: SceneryMode;
   ghost: boolean;
   onPick: (label: string) => void;
-  /** Swipe / arrow navigation between seats while experiencing a seat (1 = next, -1 = previous). */
-  onNavigate?: (dir: 1 | -1) => boolean;
   /** Hero mode: no camera rig, no seat interaction. */
   hero?: boolean;
 }
@@ -120,7 +118,7 @@ export const BusScene = memo(function BusScene(p: BusSceneProps) {
         showLabels={showLabels}
         onPick={p.onPick}
       />
-      {!p.hero && <CameraRig dims={p.layout.dims} seat={seat} mode={p.mode} view={p.view} preset={p.preset} onNavigate={p.onNavigate} />}
+      {!p.hero && <CameraRig dims={p.layout.dims} seat={seat} mode={p.mode} view={p.view} preset={p.preset} />}
     </>
   );
 });

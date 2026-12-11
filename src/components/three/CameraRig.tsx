@@ -83,10 +83,13 @@ function smoothDamp(cur: number, target: number, vel: number[], i: number, smoot
   return target + (change + temp) * e;
 }
 
-const SWIPE_DIST = 56; // px — a deliberate swipe
-const SWIPE_FLICK_DIST = 26; // px — a quick flick
-const SWIPE_FLICK_SPEED = 0.5; // px / ms
-const NAV_COOLDOWN = 380; // ms between two seat changes
+// First-person look limits (radians), measured from straight ahead. A seated passenger can turn their head a long
+// way round (to see the passengers behind) but not a full 360°, and can look up at the ceiling / down at their lap.
+const YAW_LIMIT = 2.6; // ≈ ±149°
+const PITCH_MIN = -0.95; // ≈ -54° (down)
+const PITCH_MAX = 1.05; // ≈ +60° (up)
+const LOOK_SMOOTH = 0.07; // s — critically-damped follow time: responsive, never jerky, no drift after release
+const KEY_STEP = 0.07; // rad per key press / repeat
 
 export function CameraRig({
   dims,
@@ -94,22 +97,17 @@ export function CameraRig({
   mode,
   view,
   preset,
-  onNavigate,
 }: {
   dims: BusDims;
   seat: SeatDef | null;
   mode: "overview" | "seat";
   view: { name: ViewName; n: number };
   preset: { name: PresetName; n: number };
-  /** Swipe / drag / arrow request to move to the next (1) or previous (-1) seat. Returns false at either end. */
-  onNavigate?: (dir: 1 | -1) => boolean;
 }) {
   const { camera, gl, size } = useThree();
   const cam = camera as THREE.PerspectiveCamera;
   const [orbit, setOrbit] = useState(true);
   const ctrl = useRef<ComponentRef<typeof OrbitControls>>(null);
-  const navRef = useRef(onNavigate);
-  navRef.current = onNavigate;
   const st = useRef({
     tween: null as Tween | null,
     saved: null as { pos: THREE.Vector3; target: THREE.Vector3 } | null,
@@ -129,13 +127,11 @@ export function CameraRig({
     liftCur: 0,
     navTotal: 1,
     vel: [0, 0, 0, 0, 0, 0, 0, 0],
-    // user adjustments
-    userPitch: 0,
+    // first-person look direction the camera is steered towards (absolute yaw / pitch, set by drag, keys or the menu)
+    lookYaw: 0,
+    lookPitch: 0,
     zoom: 0,
-    drag: 0,
-    dragGoal: 0,
     lastView: -1,
-    lastNav: 0,
   });
   const aspect = size.width / Math.max(1, size.height);
   const aspectRef = useRef(aspect);
@@ -184,10 +180,7 @@ export function CameraRig({
         };
         s.inFp = true;
         s.follow = false;
-        s.userPitch = 0;
         s.zoom = 0;
-        s.drag = 0;
-        s.dragGoal = 0;
         setOrbit(false);
       }
       const portrait = aspectRef.current < 1;
@@ -197,16 +190,15 @@ export function CameraRig({
       if (view.name === "left") pose = { pos: eye, yaw: Math.PI / 2, pitch: -0.04, fov: baseFov };
       else if (view.name === "right") pose = { pos: eye, yaw: -Math.PI / 2, pitch: -0.04, fov: baseFov };
       else if (view.name === "interior")
-        pose = {
-          pos: V(dims.aisleX, FLOOR_Y + 1.5, Math.max(-dims.length / 2 + 1.5, seat.z - 1.4)),
-          yaw: Math.PI,
-          pitch: -0.14,
-          fov: baseFov + 8,
-        };
+        // "Look back": the camera stays in the seat and the head turns towards the passengers behind
+        pose = { pos: eye, yaw: 2.5, pitch: 0.02, fov: baseFov + 6 };
       else pose = { pos: eye, yaw: 0, pitch: -0.02, fov: baseFov };
       cam.near = 0.12;
       if (s.lastView !== view.n) {
-        s.userPitch = 0; // a new view from the menu starts level
+        // entering the seat, or picking a direction from the Camera View menu: turn the head there.
+        // (Changing seat keeps whatever direction the passenger is currently looking in.)
+        s.lookYaw = pose.yaw;
+        s.lookPitch = pose.pitch;
         s.lastView = view.n;
       }
 
@@ -239,17 +231,15 @@ export function CameraRig({
           s.tween = null;
           s.follow = true;
         }
-        const yaw = s.cyaw + wrap(pose.yaw - s.cyaw); // shortest way round
-        s.base = { pos: pose.pos.clone(), yaw, pitch: pose.pitch, fov: pose.fov };
+        s.base = { pos: pose.pos.clone(), yaw: pose.yaw, pitch: pose.pitch, fov: pose.fov };
         const dist = Math.hypot(pose.pos.x - s.cx, pose.pos.z - s.cz);
         s.navTotal = Math.max(0.001, dist);
         // rise over the passengers' heads while crossing between seats
-        s.lift = dist < 0.15 ? 0 : Math.min(0.5, 0.2 + dist * 0.3);
+        s.lift = dist < 0.15 ? 0 : Math.min(0.3, 0.1 + dist * 0.15);
       }
     } else if (s.inFp) {
       s.inFp = false;
       s.follow = false;
-      s.dragGoal = 0;
       const sv = s.saved ?? { pos: V(8, 6, 11), target: V(0, 1.8, 0) };
       s.target.copy(sv.target);
       cam.near = 0.3;
@@ -258,32 +248,39 @@ export function CameraRig({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mode, view.n, seat?.label]);
 
-  // Seat-mode input: horizontal swipe / mouse drag = previous / next seat, vertical drag = tilt, pinch / wheel = zoom
+  // Seat-mode input: dragging (finger or mouse) turns the passenger's head — continuous first-person look-around.
+  //   drag left  -> look left      drag right -> look right      drag up -> look up      drag down -> look down
+  // The camera never moves while looking: only its yaw / pitch change. Pinch / wheel = zoom, arrow keys = look.
   useEffect(() => {
     if (mode !== "seat") return;
     const el = gl.domElement;
     const s = st.current;
     const pts = new Map<number, { x: number; y: number }>();
     let pinch = 0;
-    let g: { id: number; sx: number; sy: number; ly: number; t0: number; axis: "h" | "v" | "pinch" | null } | null = null;
+    let look: { id: number; lx: number; ly: number } | null = null;
+    const prevCursor = el.style.cursor;
+    const prevTouch = el.style.touchAction;
+    el.style.cursor = "grab";
+    el.style.touchAction = "none"; // the browser must never scroll / zoom the page while the 3D view is dragged
 
-    const tryNavigate = (dir: 1 | -1) => {
-      const now = performance.now();
-      if (s.tween || now - s.lastNav < NAV_COOLDOWN) return false;
-      const moved = navRef.current?.(dir) ?? false;
-      if (moved) s.lastNav = now;
-      return moved;
+    const turn = (dYaw: number, dPitch: number) => {
+      s.lookYaw = THREE.MathUtils.clamp(s.lookYaw + dYaw, -YAW_LIMIT, YAW_LIMIT);
+      s.lookPitch = THREE.MathUtils.clamp(s.lookPitch + dPitch, PITCH_MIN, PITCH_MAX);
+    };
+    const pinchDist = () => {
+      const [a, b] = [...pts.values()];
+      return Math.hypot(a.x - b.x, a.y - b.y);
     };
 
     const down = (e: PointerEvent) => {
       if (e.pointerType === "mouse" && e.button !== 0) return;
       pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
-      if (pts.size === 1) g = { id: e.pointerId, sx: e.clientX, sy: e.clientY, ly: e.clientY, t0: performance.now(), axis: null };
-      else if (g) {
-        g.axis = "pinch";
-        s.dragGoal = 0;
-        const [a, b] = [...pts.values()];
-        pinch = Math.hypot(a.x - b.x, a.y - b.y);
+      if (pts.size === 1) {
+        look = { id: e.pointerId, lx: e.clientX, ly: e.clientY };
+        el.style.cursor = "grabbing";
+      } else if (pts.size === 2) {
+        look = null;
+        pinch = pinchDist();
       }
       try {
         el.setPointerCapture(e.pointerId);
@@ -291,86 +288,79 @@ export function CameraRig({
     };
     const move = (e: PointerEvent) => {
       const p = pts.get(e.pointerId);
-      if (!p || !g || s.tween) return;
+      if (!p) return;
       p.x = e.clientX;
       p.y = e.clientY;
-      if (g.axis === "pinch") {
-        if (pts.size >= 2) {
-          const [a, b] = [...pts.values()];
-          const d = Math.hypot(a.x - b.x, a.y - b.y);
-          s.zoom = THREE.MathUtils.clamp(s.zoom - (d - pinch) * 0.12, -40, 40);
-          pinch = d;
-        }
+      if (pts.size >= 2) {
+        const d = pinchDist();
+        s.zoom = THREE.MathUtils.clamp(s.zoom - (d - pinch) * 0.12, -40, 40);
+        pinch = d;
         return;
       }
-      if (e.pointerId !== g.id) return;
-      const dx = e.clientX - g.sx;
-      const dy = e.clientY - g.sy;
-      if (!g.axis && Math.hypot(dx, dy) > 8) g.axis = Math.abs(dx) > Math.abs(dy) * 1.15 ? "h" : "v";
-      if (g.axis === "h") {
-        s.dragGoal = THREE.MathUtils.clamp(dx * 0.0022, -0.3, 0.3);
-      } else if (g.axis === "v") {
-        s.userPitch = THREE.MathUtils.clamp(s.userPitch + (e.clientY - g.ly) * 0.0035, -0.6, 0.6);
-      }
-      g.ly = e.clientY;
+      if (!look || look.id !== e.pointerId) return;
+      const dx = e.clientX - look.lx;
+      const dy = e.clientY - look.ly;
+      look.lx = e.clientX;
+      look.ly = e.clientY;
+      if (s.tween) return; // the camera is still flying into the seat — don't fight it
+      // 1 px of finger travel ≈ 1.2 px of scene travel at the screen centre, so the view tracks the finger 1:1.
+      const k = (THREE.MathUtils.degToRad(cam.fov) / Math.max(1, el.clientHeight)) * 1.2;
+      turn(-dx * k, -dy * k);
     };
     const up = (e: PointerEvent) => {
-      const had = pts.delete(e.pointerId);
-      if (pts.size < 2) pinch = 0;
-      if (!had || !g || e.pointerId !== g.id) {
-        if (pts.size === 0) g = null;
-        return;
+      pts.delete(e.pointerId);
+      try {
+        el.releasePointerCapture(e.pointerId);
+      } catch {}
+      pinch = 0;
+      look = null;
+      if (pts.size === 1) {
+        // one finger of a pinch lifted: carry on looking with the remaining finger, without a jump
+        const [[id, p]] = [...pts];
+        look = { id, lx: p.x, ly: p.y };
       }
-      const gest = g;
-      g = null;
-      s.dragGoal = 0;
-      if (gest.axis !== "h" || e.type === "pointercancel") return;
-      const dx = e.clientX - gest.sx;
-      const dt = Math.max(1, performance.now() - gest.t0);
-      const speed = Math.abs(dx) / dt;
-      if (Math.abs(dx) >= SWIPE_DIST || (Math.abs(dx) >= SWIPE_FLICK_DIST && speed >= SWIPE_FLICK_SPEED)) {
-        tryNavigate(dx < 0 ? 1 : -1); // swipe left -> next seat, swipe right -> previous seat
-      }
+      if (pts.size === 0) el.style.cursor = "grab";
+      // No inertia and no recentering: the camera simply settles at the direction it was last turned to.
     };
-
-    // Trackpad two-finger swipes / horizontal wheels: exactly one seat per physical gesture
-    let wheelAcc = 0;
-    let wheelLocked = false;
-    let wheelTimer: ReturnType<typeof setTimeout> | undefined;
+    // Older iOS versions still scroll / rubber-band on touchmove unless it is cancelled explicitly.
+    const noScroll = (e: TouchEvent) => {
+      if (e.cancelable) e.preventDefault();
+    };
     const wheel = (e: WheelEvent) => {
       e.preventDefault();
-      if (Math.abs(e.deltaX) > Math.abs(e.deltaY)) {
-        clearTimeout(wheelTimer);
-        wheelTimer = setTimeout(() => {
-          wheelAcc = 0;
-          wheelLocked = false;
-        }, 160);
-        if (wheelLocked) return;
-        wheelAcc += e.deltaX;
-        if (Math.abs(wheelAcc) > 70) {
-          tryNavigate(wheelAcc > 0 ? 1 : -1);
-          wheelLocked = true;
-        }
-      } else {
-        s.zoom = THREE.MathUtils.clamp(s.zoom + e.deltaY * 0.04, -40, 40);
-      }
+      if (Math.abs(e.deltaY) >= Math.abs(e.deltaX)) s.zoom = THREE.MathUtils.clamp(s.zoom + e.deltaY * 0.04, -40, 40);
+      else turn(-e.deltaX * 0.003, 0);
+    };
+    const key = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement | null;
+      if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable)) return;
+      if (e.key === "ArrowLeft") turn(KEY_STEP, 0);
+      else if (e.key === "ArrowRight") turn(-KEY_STEP, 0);
+      else if (e.key === "ArrowUp") turn(0, KEY_STEP);
+      else if (e.key === "ArrowDown") turn(0, -KEY_STEP);
+      else return;
+      e.preventDefault();
     };
 
     el.addEventListener("pointerdown", down);
     el.addEventListener("pointermove", move);
     el.addEventListener("pointerup", up);
     el.addEventListener("pointercancel", up);
+    el.addEventListener("touchmove", noScroll, { passive: false });
     el.addEventListener("wheel", wheel, { passive: false });
+    window.addEventListener("keydown", key);
     return () => {
-      clearTimeout(wheelTimer);
-      s.dragGoal = 0;
+      el.style.cursor = prevCursor;
+      el.style.touchAction = prevTouch;
       el.removeEventListener("pointerdown", down);
       el.removeEventListener("pointermove", move);
       el.removeEventListener("pointerup", up);
       el.removeEventListener("pointercancel", up);
+      el.removeEventListener("touchmove", noScroll);
       el.removeEventListener("wheel", wheel);
+      window.removeEventListener("keydown", key);
     };
-  }, [mode, gl]);
+  }, [mode, gl, cam]);
 
   useFrame((_, dtRaw) => {
     const s = st.current;
@@ -396,20 +386,32 @@ export function CameraRig({
       s.cx = smoothDamp(s.cx, b.pos.x, v, 0, T, dt);
       s.cz = smoothDamp(s.cz, b.pos.z, v, 1, T, dt);
       s.cy = smoothDamp(s.cy, b.pos.y, v, 2, T, dt);
-      s.cyaw = smoothDamp(s.cyaw, b.yaw, v, 3, T, dt);
-      s.cpitch = smoothDamp(s.cpitch, THREE.MathUtils.clamp(b.pitch + s.userPitch, -1.25, 1.25), v, 4, T * 0.6, dt);
+      // look direction: damped towards what the user dragged to (stops dead where the finger was released)
+      s.cyaw = smoothDamp(s.cyaw, s.lookYaw, v, 3, LOOK_SMOOTH, dt);
+      s.cpitch = smoothDamp(s.cpitch, s.lookPitch, v, 4, LOOK_SMOOTH, dt);
       s.cfov = smoothDamp(s.cfov, THREE.MathUtils.clamp(b.fov + s.zoom, 42, 110), v, 5, T * 0.6, dt);
-      s.drag = smoothDamp(s.drag, s.dragGoal, v, 6, 0.1, dt);
       // arc up over the seats while travelling, settle back at the destination
       const rem = Math.hypot(b.pos.x - s.cx, b.pos.z - s.cz);
       const p = THREE.MathUtils.clamp(1 - rem / s.navTotal, 0, 1);
       s.liftCur = smoothDamp(s.liftCur, s.lift * Math.sin(Math.PI * p), v, 7, 0.12, dt);
       cam.position.set(s.cx, s.cy + s.liftCur, s.cz);
-      cam.rotation.set(s.cpitch, s.cyaw + s.drag, 0, "YXZ");
+      cam.rotation.set(s.cpitch, s.cyaw, 0, "YXZ");
       if (Math.abs(cam.fov - s.cfov) > 0.01) {
         cam.fov = s.cfov;
         cam.updateProjectionMatrix();
       }
+    }
+    // Read-only probe used by automated tests (enabled only when a test sets window.__KT_CAM_PROBE); no effect otherwise.
+    const probe = (window as unknown as { __KT_CAM_PROBE?: Record<string, number> }).__KT_CAM_PROBE;
+    if (probe) {
+      probe.x = cam.position.x;
+      probe.y = cam.position.y;
+      probe.z = cam.position.z;
+      probe.yaw = cam.rotation.y;
+      probe.pitch = cam.rotation.x;
+      probe.fov = cam.fov;
+      probe.follow = s.follow ? 1 : 0;
+      probe.frames = (probe.frames ?? 0) + 1;
     }
   });
 

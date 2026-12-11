@@ -12,11 +12,9 @@ export interface TicketData {
   reference: string;
   seatLabel: string;
   seatDescription: string;
-  studentName: string;
-  rollNumber: string;
-  academicYear: string;
+  passengerName: string;
   gender: Gender;
-  status: "CONFIRMED" | "CANCELLED";
+  status: "CONFIRMED" | "CANCELLED" | string;
   bookedAt: string;
   busName: string;
   busNumber: string;
