@@ -3,13 +3,16 @@ import { randomInt } from "node:crypto";
 import { db } from "@/db";
 import { bookingCodes, bookings, busConfig } from "@/db/schema";
 import { buildLayout, DEFAULT_CONFIG, type BusConfig, type Gender } from "@/lib/layout";
-import type { SeatsPayload } from "@/lib/types";
+import { ROUTE_STOPS } from "@/lib/stops";
+import type { SeatsPayload, TicketData } from "@/lib/types";
 import type { AdminBookingInput } from "@/lib/validation";
 import { ApiError, pgErrorCode } from "./http";
 import { codeHint, generateCode, hashCode, maskCode, normalizeCode } from "./security";
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 type Exec = typeof db | Tx;
+
+const TRIP_NAME = "Kuakata Tour 2026";
 
 export type BookingRow = typeof bookings.$inferSelect;
 
@@ -47,24 +50,41 @@ export async function publicSeats(): Promise<SeatsPayload> {
   };
 }
 
-export async function getTicket(reference: string) {
-  const rows = await db.select().from(bookings).where(eq(bookings.reference, reference)).limit(1);
+/**
+ * Public ticket lookup by the unguessable Ticket ID. Selects only the columns a ticket shows (no internal id, phone,
+ * gender or booking-code link) and returns a purpose-built object, never a raw database row.
+ */
+export async function getTicket(reference: string): Promise<TicketData> {
+  const rows = await db
+    .select({
+      reference: bookings.reference,
+      passengerName: bookings.passengerName,
+      seatLabel: bookings.seatLabel,
+      status: bookings.bookingStatus,
+      createdAt: bookings.createdAt,
+    })
+    .from(bookings)
+    .where(eq(bookings.reference, reference))
+    .limit(1);
   const t = rows[0];
-  if (!t) throw new ApiError(404, "not_found", "Ticket not found.");
+  if (!t) throw new ApiError(404, "not_found", "We could not find a ticket with that Ticket ID.");
   const config = await getConfig();
-  const seat = buildLayout(config).seats.find((s) => s.label === t.seatLabel);
+  const seat = buildLayout(config).seats.find((x) => x.label === t.seatLabel);
   return {
     reference: t.reference,
-    seatLabel: t.seatLabel,
-    seatDescription: seat?.description ?? "",
-    passengerName: t.passengerName,
-    gender: t.gender as Gender,
-    status: t.bookingStatus,
-    bookedAt: t.createdAt.toISOString(),
+    tripName: TRIP_NAME,
     busName: config.busName,
     busNumber: config.busNumber,
     busType: config.busType,
-    departure: config.departure,
+    passengerName: t.passengerName,
+    seatLabel: t.seatLabel,
+    seatDescription: seat?.description ?? "",
+    from: ROUTE_STOPS[0].name,
+    to: ROUTE_STOPS[ROUTE_STOPS.length - 1].name,
+    departureDate: config.departureDate ?? null,
+    departureDetails: config.departure,
+    status: t.status === "CANCELLED" ? "CANCELLED" : "CONFIRMED",
+    bookedAt: t.createdAt.toISOString(),
   };
 }
 

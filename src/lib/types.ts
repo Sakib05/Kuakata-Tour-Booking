@@ -14,55 +14,28 @@ export interface RouteStop {
   sub: string;
 }
 
-/** Choices for the ticket-search form (stops of the route + the scheduled date, if the organiser set one). */
-export interface TripOptions {
-  stops: RouteStop[];
-  /** scheduled travel date of the trip (YYYY-MM-DD) or null when it has not been announced yet */
-  scheduledDate: string | null;
-  /** today's date in Bangladesh (YYYY-MM-DD) — earliest date that can be searched */
-  today: string;
-}
-
-export interface TripResult {
-  id: string;
+/**
+ * Everything a ticket needs - and nothing more. No internal database id, no phone number, no booking-code data,
+ * no gender. Built server-side from the booking record plus the admin-managed coach configuration.
+ */
+export interface TicketData {
+  /** public, unguessable Ticket ID / booking reference (KT26-XXXXXX) */
+  reference: string;
+  tripName: string;
   busName: string;
   busNumber: string;
   busType: string;
-  /** departure details entered by the organiser (time / meeting point) */
-  departure: string;
-  /** the date that was searched */
-  date: string;
-  dateStatus: "scheduled" | "to-be-announced";
-  from: RouteStop;
-  to: RouteStop;
-  /** all stops the coach passes between (and including) the searched departure point and destination */
-  stopsBetween: RouteStop[];
-  totalSeats: number;
-  availableSeats: number;
-  soldOut: boolean;
-}
-
-export type TripSearchReason = "wrong-direction" | "other-date" | "none";
-
-export interface TripSearchResponse {
-  trips: TripResult[];
-  /** why nothing was found (only when `trips` is empty) */
-  reason?: TripSearchReason;
-  message?: string;
-  /** the date the trip actually runs on, when the searched date did not match */
-  scheduledDate?: string | null;
-}
-
-export interface TicketData {
-  reference: string;
+  passengerName: string;
   seatLabel: string;
   seatDescription: string;
-  passengerName: string;
-  gender: Gender;
-  status: "CONFIRMED" | "CANCELLED" | string;
+  /** departure location and destination (start and end of the real route) */
+  from: string;
+  to: string;
+  /** scheduled travel date (YYYY-MM-DD) or null when the organisers have not announced it yet */
+  departureDate: string | null;
+  /** departure time / boarding point as entered by the organisers */
+  departureDetails: string;
+  status: "CONFIRMED" | "CANCELLED";
+  /** ISO timestamp of the booking */
   bookedAt: string;
-  busName: string;
-  busNumber: string;
-  busType: string;
-  departure: string;
 }

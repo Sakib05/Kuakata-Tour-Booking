@@ -47,21 +47,6 @@ export function isRealDate(s: string): boolean {
   return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === s;
 }
 
-/** Homepage ticket search: departure point, destination and travel date. */
-export const tripSearchSchema = z
-  .object({
-    from: z.string().trim().min(1, "Select a departure point"),
-    to: z.string().trim().min(1, "Select a destination"),
-    date: z
-      .string()
-      .trim()
-      .min(1, "Select a travel date")
-      .refine(isRealDate, "Enter a valid travel date"),
-  })
-  .refine((v) => v.from !== v.to, { message: "Departure and destination must be different", path: ["to"] });
-
-export type TripSearchInput = z.infer<typeof tripSearchSchema>;
-
 export const configSchema = z
   .object({
     busName: z.string().trim().min(1).max(60),

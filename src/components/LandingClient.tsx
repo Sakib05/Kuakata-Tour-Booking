@@ -1,14 +1,13 @@
 "use client";
 
-import { dynamic, useRouter } from "@/lib/nav";
+import { dynamic } from "@/lib/nav";
 import { useEffect, useState } from "react";
-import { Ticket } from "lucide-react";
 import { DEFAULT_CONFIG, type Gender } from "@/lib/layout";
 import type { SeatsPayload } from "@/lib/types";
 import { useSeats } from "@/lib/useSeats";
 import { hasWebGL } from "@/lib/webgl";
 import { isSceneWarm, Loader, markSceneWarm } from "./Loader";
-import { TicketSearch } from "./TicketSearch";
+import { TicketLookup } from "./TicketLookup";
 
 const NO_BOOKED: string[] = [];
 const NO_GENDERS: Record<string, Gender> = {};
@@ -42,12 +41,10 @@ function FallbackBus() {
 
 export function LandingClient({ initial }: { initial: SeatsPayload | null }) {
   const { data } = useSeats(initial, 15000);
-  const router = useRouter();
   const [ready, setReady] = useState(false);
   // when the 3D scene has already been shown in this tab (page navigation), the loading screen is skipped entirely
   const [gone, setGone] = useState(isSceneWarm);
   const [webgl, setWebgl] = useState(true);
-  const [ref, setRef] = useState("");
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -69,7 +66,7 @@ export function LandingClient({ initial }: { initial: SeatsPayload | null }) {
 
   return (
     <main className="relative overflow-x-clip bg-ink">
-      {/* ------------------------------ HERO + TICKET SEARCH ------------------------------ */}
+      {/* ------------------------------ HERO + TICKET RETRIEVAL ------------------------------ */}
       <section className="relative isolate flex min-h-[100dvh] flex-col">
         <div className="absolute inset-0 -z-10">
           {webgl ? (
@@ -103,38 +100,13 @@ export function LandingClient({ initial }: { initial: SeatsPayload | null }) {
 
         <div className="pointer-events-none flex flex-1 flex-col items-center justify-center px-4 pb-10 pt-8 sm:px-8">
           <div className="rise w-full max-w-5xl text-center">
-            <p className="mb-3 text-[11px] font-semibold uppercase tracking-[0.24em] text-gold-soft">Educational trip · Kuakata, Bangladesh</p>
-            <h1 className="font-display text-[2rem] font-medium leading-[1.08] tracking-tight text-white sm:text-5xl">
-              Find your seat to <span className="text-gold">Kuakata</span>
-            </h1>
-            <p className="mx-auto mt-3 mb-7 max-w-md text-[15px] leading-relaxed text-slate-300">Choose where you board, where you get off and your travel date.</p>
-            <TicketSearch onWarm={prefetchBooking} />
+            <TicketLookup onWarm={prefetchBooking} />
           </div>
         </div>
       </section>
 
       {/* ----------------------------- FOOTER ----------------------------- */}
       <footer className="mx-auto flex max-w-3xl flex-col items-center gap-4 px-5 pb-8 pt-6 sm:px-10">
-        <form
-          className="glass flex w-full max-w-md items-center gap-2 rounded-full p-1.5 pl-4"
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (ref.trim()) router.push(`/ticket/${encodeURIComponent(ref.trim().toUpperCase())}`);
-          }}
-        >
-          <Ticket className="h-4 w-4 shrink-0 text-slate-400" aria-hidden />
-          <input
-            className="min-w-0 flex-1 bg-transparent text-sm uppercase tracking-widest text-white outline-none placeholder:normal-case placeholder:tracking-normal placeholder:text-slate-500"
-            placeholder="Already booked? Enter KT26-XXXXXX"
-            value={ref}
-            onChange={(e) => setRef(e.target.value)}
-            maxLength={14}
-            aria-label="Booking reference"
-          />
-          <button className="btn btn-ghost btn-sm" type="submit">
-            View ticket
-          </button>
-        </form>
         <p className="text-center text-xs text-slate-500">Kuakata Tour 2026 · Accounting Department · Private educational trip</p>
       </footer>
     </main>

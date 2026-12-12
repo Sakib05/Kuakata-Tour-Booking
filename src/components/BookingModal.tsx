@@ -4,7 +4,12 @@ import { X } from "lucide-react";
 
 import { useEffect, useRef, useState } from "react";
 import { type Gender, type SeatDef } from "@/lib/layout";
+import { fetchTicket } from "@/lib/ticketApi";
 import { GenderPicker } from "./GenderPicker";
+
+/** How long the confirmation animation is shown after the backend has confirmed the booking. */
+const CONFIRM_MS = 1000;
+const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 export function BookingModal({
   seat,
@@ -25,6 +30,10 @@ export function BookingModal({
   });
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
+  /** true only after the server has confirmed the booking: the loading animation runs, then the ticket opens */
+  const [confirming, setConfirming] = useState(false);
+  /** synchronous guard against double clicks / double Enter (state updates are asynchronous) */
+  const submitting = useRef(false);
   const [formError, setFormError] = useState<string | null>(null);
   const first = useRef<HTMLInputElement>(null);
 
@@ -50,30 +59,55 @@ export function BookingModal({
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitting.current) return;
     setFormError(null);
     if (!validate()) return;
+    submitting.current = true;
     setBusy(true);
+    let reference: string | null = null;
     try {
       const r = await fetch("/api/bookings", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ seatLabel: seat.label, ...form }),
       });
-      const j = await r.json();
-      if (r.ok) {
-        onSuccess(j.booking.reference);
-        return;
+      const j = await r.json().catch(() => ({}));
+      if (r.ok && j?.booking?.reference) {
+        reference = j.booking.reference as string;
+      } else {
+        if (j.fields) setErrors(j.fields);
+        setFormError(j.error ?? "Booking failed. Please try again.");
+        if (j.code === "seat_taken" || j.code === "seat_blocked") onConflict();
+        if (["invalid_code", "code_used", "code_revoked"].includes(j.code)) setErrors((er) => ({ ...er, bookingCode: j.error }));
       }
-      if (j.fields) setErrors(j.fields);
-      setFormError(j.error ?? "Booking failed. Please try again.");
-      if (j.code === "seat_taken" || j.code === "seat_blocked") onConflict();
-      if (["invalid_code", "code_used", "code_revoked"].includes(j.code)) setErrors((er) => ({ ...er, bookingCode: j.error }));
     } catch {
       setFormError("Network problem. Please check your connection and try again.");
-    } finally {
-      setBusy(false);
     }
+    if (!reference) {
+      // nothing was booked: unlock the form so the passenger can correct it and retry
+      submitting.current = false;
+      setBusy(false);
+      return;
+    }
+
+    // The backend has confirmed the booking. Only now does the animation start (about one second); meanwhile the ticket is
+    // loaded from the backend so it appears the moment the animation ends. The form stays locked (no duplicate bookings).
+    setConfirming(true);
+    await Promise.all([sleep(CONFIRM_MS), fetchTicket(reference)]);
+    onSuccess(reference);
   };
+
+  if (confirming)
+    return (
+      <div className="fixed inset-0 z-50 grid place-items-center bg-ink/92 backdrop-blur-md" role="status" aria-live="polite">
+        <div className="confirm-stage">
+          <div className="confirm-ring" aria-hidden>
+            <span className="confirm-core" />
+          </div>
+          <span className="sr-only">Booking confirmed. Preparing your ticket.</span>
+        </div>
+      </div>
+    );
 
   return (
     <div className="fixed inset-0 z-50 grid place-items-end bg-black/65 backdrop-blur-sm sm:place-items-center" onClick={() => !busy && onClose()}>

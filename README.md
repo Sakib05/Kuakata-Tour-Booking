@@ -55,3 +55,7 @@ BASE=http://localhost:3000 ADMIN_USER=… ADMIN_PASS=… bash tests/api.sh      
 
 ## V7 notes
 See `CHANGES_V7.md`. Horns are automatic (no horn button). Simulation test: `npx tsx tests/sim/speed-and-horns.ts`.
+
+## V9 notes
+See `CHANGES_V9.md`. Home page = ticket retrieval by Ticket ID (`KT26-XXXXXX`); luxury PDF / PNG tickets; 1 s confirmation animation after a successful booking;
+smoother traffic (`npx tsx tests/sim/traffic-flow.ts`).

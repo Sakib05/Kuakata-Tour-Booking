@@ -53,6 +53,8 @@ export interface Veh {
   chgCd: number;
   fastT: number;
   hornCd: number;
+  /** seconds this vehicle has been (almost) standing still - drives the anti-deadlock logic */
+  stuckT: number;
   yaw: number;
   /** road-space → world position (bent) — used by audio */
   wx: number;
@@ -201,6 +203,7 @@ export class TrafficSystem {
       chgCd: 2 + this.rnd() * 6,
       fastT: 0,
       hornCd: 6 + this.rnd() * 14,
+      stuckT: 0,
       yaw: 0,
       wx: 0,
       wy: 0,
@@ -286,19 +289,20 @@ export class TrafficSystem {
   }
 
   /**
-   * Fraction of its desired speed a vehicle keeps in a congestion zone. Heavy zones (town centres) crawl and have gentle
-   * stop-and-go waves, but traffic keeps moving: even the worst jam flows at roughly 15-45 km/h instead of standing still.
+   * Fraction of its desired speed a vehicle keeps in a congestion zone. Heavy zones (town centres, terminals, bridge
+   * approaches) are visibly slower and have gentle stop-and-go waves, but traffic always keeps flowing: the worst jam
+   * still moves at roughly 25-60 km/h, and a vehicle never has a reason to stand still just because it is inside a zone.
    */
   private zoneFactor(s: number, id: number, jamBias: number) {
     const z = trafficAt(s);
-    let f = 1 - 0.5 * z.jam * jamBias;
+    let f = 1 - 0.34 * z.jam * jamBias;
     if (z.jam > 0.6) {
-      // stop-and-go waves that travel backwards through the queue
+      // stop-and-go waves that travel backwards through the queue (shallow: the slow phase still rolls at ~60 % of the zone speed)
       const wave = Math.sin(2 * Math.PI * (s / 140 - this.S.time / 22) + (id % 5) * 0.15);
-      const m = 0.5 + 0.5 * sstep(-0.35, 0.45, wave);
+      const m = 0.62 + 0.38 * sstep(-0.35, 0.45, wave);
       f *= lerp(1, m, clamp((z.jam - 0.6) / 0.4, 0, 1));
     }
-    return Math.max(0.15, f);
+    return Math.max(0.32, f);
   }
 
   /** `amax` = free-road acceleration, `aBrake` = the "comfortable" braking authority used by the interaction term. */
@@ -306,9 +310,11 @@ export class TrafficSystem {
     const b = 2.4;
     let a = amax * (1 - Math.pow(v / Math.max(0.5, v0), 4));
     if (lead) {
-      const s0 = 2.2 + jam * 0.6;
+      // minimum gap and desired time headway shrink a little in dense, slow traffic (people drive closer at 30 km/h than at 90)
+      const s0 = 2.0 + jam * 0.4;
+      const headway = 1.35 - 0.3 * jam;
       const dv = v - lead.v;
-      const sStar = s0 + Math.max(0, v * 1.35 + (v * dv) / (2 * Math.sqrt(aBrake * b)));
+      const sStar = s0 + Math.max(0, v * headway + (v * dv) / (2 * Math.sqrt(aBrake * b)));
       a -= aBrake * Math.pow(sStar / Math.max(0.3, gap), 2);
     }
     return clamp(a, -9, amax);
@@ -397,17 +403,17 @@ export class TrafficSystem {
     } else {
       this.S.yaw *= 0.9;
     }
-    if (m.playing && this.S.latT >= 1 && this.S.busCd <= 0 && m.v > 6) {
+    if (m.playing && this.S.latT >= 1 && this.S.busCd <= 0 && m.v > 2.5) {
       if (this.S.latTarget === 0) {
         const ld = this.leader(bus, 0, bus, true);
-        if (ld.w && ld.gap < 75 && ld.w.v < free * 0.88 && bz.jam < 0.5 && ld.w.v > 1.5 && this.laneFree(bus, 1, bus, true, 14, 14)) {
+        if (ld.w && ld.gap < 75 && ld.w.v < free * 0.88 && bz.jam < 0.9 && (ld.w.v > 1.5 || ld.w.stuckT > 4) && this.laneFree(bus, 1, bus, true, 14, 14)) {
           this.S.latFrom = this.S.lat;
           this.S.latTarget = LANE_XS[1];
           this.S.latT = 0;
           this.S.busCd = 4;
           this.busHorn = Math.max(this.busHorn, 2);
           this.S.busHornCd = Math.max(this.S.busHornCd, 7);
-        } else this.S.busCd = 0.6;
+        } else this.S.busCd = 0.4;
       } else {
         let clear = true;
         for (const w of this.S.veh) if (this.occ(w, 0) && w.dir === 1 && w.s - bus.s > -22 && w.s - bus.s < 30) clear = false;
@@ -434,6 +440,10 @@ export class TrafficSystem {
         const ld2 = this.leader(v, v.chg.from, bus, false);
         if (ld2.w && ld2.gap < ld.gap) aa = Math.min(aa, this.idm(v.v, v0e, v.amax, z.jam, ld2.w, ld2.gap));
       }
+      // Anti-deadlock: a vehicle that has been standing still although the road in front of it is open creeps forward
+      // (patience), and a vehicle that stays blocked for a long time pulls into the neighbouring lane when it can.
+      v.stuckT = v.v < 0.4 ? (v.stuckT || 0) + dt : Math.max(0, (v.stuckT || 0) - dt * 2);
+      if (v.stuckT > 4 && (!ld.w || ld.gap > 3.2)) aa = Math.max(aa, Math.min(v.amax, 0.5 + 0.1 * (v.stuckT - 4)));
       v.v = Math.max(0, v.v + aa * dts);
       v.s += v.dir * v.v * dt;
       v.spin -= (v.v * dt) / this.specs.get(v.kind)!.r;
@@ -462,11 +472,14 @@ export class TrafficSystem {
         v.yaw *= 0.9;
         v.chgCd -= dt;
         if (v.lane === FAST_LANE[v.lane]) v.fastT += dt;
-        if (v.chgCd <= 0 && z.jam < 0.55 && v.v > 4) {
+        const wantOut = v.stuckT > 14 && ld.w !== null;
+        if (v.chgCd <= 0 && ((z.jam < 0.85 && v.v > 2.5) || wantOut)) {
           v.chgCd = 0.7 + this.rnd() * 0.6;
           const slow = SLOW_LANE[v.lane];
           const fast = FAST_LANE[v.lane];
-          if (v.lane === slow && ld.w && ld.gap < 22 + v.v * 0.9 && ld.w.v < v0e - 1.6 && this.laneFree(v, fast, bus, false, 10, 12)) {
+          if (wantOut && this.laneFree(v, v.lane === slow ? fast : slow, bus, false, 8, 10)) {
+            v.chg = { from: v.lane, to: v.lane === slow ? fast : slow, t: 0, dur: 2.6 };
+          } else if (v.lane === slow && ld.w && ld.gap < 22 + v.v * 0.9 && ld.w.v < v0e - 1.6 && this.laneFree(v, fast, bus, false, 10, 12)) {
             v.chg = { from: v.lane, to: fast, t: 0, dur: 2.4 };
             if (v.dir === 1 && ld.w === bus && ld.gap < 40) this.requestHorn(v, 0);
           } else if (v.lane === fast && v.fastT > 7 && v.v0 < 27 && this.laneFree(v, slow, bus, false, 22, 20)) {
@@ -504,7 +517,9 @@ export class TrafficSystem {
       if (v.dir === 1) return d > 600 || d < -230;
       return d > 600 || d < -230;
     };
-    for (let i = this.S.veh.length - 1; i >= 0; i--) if (cull(this.S.veh[i])) this.S.veh.splice(i, 1);
+    // A vehicle frozen for very long (should be impossible) is quietly retired once it is well outside the bus' surroundings.
+    const frozenGone = (v: Veh) => (v.stuckT || 0) > 40 && Math.abs(v.s - m.offset) > 120;
+    for (let i = this.S.veh.length - 1; i >= 0; i--) if (cull(this.S.veh[i]) || frozenGone(this.S.veh[i])) this.S.veh.splice(i, 1);
     this.spawn(dt, m);
 
     // sync to GPU + world positions for audio

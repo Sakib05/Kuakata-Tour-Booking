@@ -239,8 +239,21 @@ body {
   .no-print {
     display: none !important;
   }
+  .ticket-overlay {
+    position: static !important;
+    overflow: visible !important;
+    background: none !important;
+    backdrop-filter: none !important;
+  }
+  .print-area {
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+    border-radius: 0 !important;
+    break-inside: avoid;
+  }
   @page {
-    margin: 12mm;
+    size: A4 landscape;
+    margin: 10mm;
   }
 }
 
@@ -327,4 +340,50 @@ html { scroll-behavior: smooth; }
 }
 @media (prefers-reduced-motion: reduce) {
   .loader-ring { animation-duration: 2.4s; }
+}
+
+/* Booking confirmation: short, calm animation shown while the confirmed ticket is prepared */
+@keyframes confirm-arc {
+  to { transform: rotate(360deg); }
+}
+@keyframes confirm-pulse {
+  0%, 100% { opacity: 0.35; transform: scale(0.86); }
+  50% { opacity: 1; transform: scale(1); }
+}
+@keyframes confirm-in {
+  from { opacity: 0; transform: scale(0.96); }
+  to { opacity: 1; transform: none; }
+}
+.confirm-stage { animation: confirm-in 0.3s ease both; }
+.confirm-ring {
+  position: relative;
+  width: 76px;
+  height: 76px;
+}
+.confirm-ring::before,
+.confirm-ring::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 999px;
+}
+.confirm-ring::before {
+  border: 1px solid rgba(227, 185, 90, 0.22);
+}
+.confirm-ring::after {
+  border: 2px solid transparent;
+  border-top-color: var(--color-gold);
+  border-right-color: rgba(227, 185, 90, 0.35);
+  animation: confirm-arc 0.85s cubic-bezier(0.5, 0.1, 0.5, 0.9) infinite;
+}
+.confirm-core {
+  position: absolute;
+  inset: 28px;
+  background: var(--color-gold);
+  transform: rotate(45deg);
+  animation: confirm-pulse 1s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .confirm-ring::after { animation-duration: 2.4s; }
+  .confirm-core { animation: none; opacity: 0.8; }
 }
