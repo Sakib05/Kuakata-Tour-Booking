@@ -1,0 +1,778 @@
+From 4120eed812c36617f196ec2305ccf90f85d27b80 Mon Sep 17 00:00:00 2001
+From: Ticket Design <noreply@example.com>
+Date: Sat, 12 Dec 2026 16:13:44 +0000
+Subject: [PATCH] Premium luxury ticket background: navy diamond header, ivory
+ crosshatch body, champagne stub (on-screen, print, PNG/PDF)
+
+---
+ src/app/globals.css           | 109 ++++++++++++++
+ src/components/TicketCard.tsx | 104 ++++++++-----
+ src/lib/ticketRender.ts       | 275 +++++++++++++++++++++++-----------
+ 3 files changed, 363 insertions(+), 125 deletions(-)
+
+diff --git a/src/app/globals.css b/src/app/globals.css
+index e7e3672..aae98ec 100644
+--- a/src/app/globals.css
++++ b/src/app/globals.css
+@@ -387,3 +387,112 @@ html { scroll-behavior: smooth; }
+   .confirm-ring::after { animation-duration: 2.4s; }
+   .confirm-core { animation: none; opacity: 0.8; }
+ }
++
++/* ==========================================================================
++   Premium ticket background (navy header, ivory crosshatch body, champagne stub)
++   Purely decorative: every rule below is scoped to .ticket-card / .tk-* and only
++   paints behind the existing ticket content (negative z-index inside an isolated
++   stacking context). Colours: navy #101d3a / #172849, ivory #faf8f0,
++   champagne gold #d8c18a, pale beige #f1e7d0.
++   ========================================================================== */
++.ticket-card {
++  isolation: isolate;
++  color: #101d3a;
++  background-color: #faf8f0;
++  background-image:
++    radial-gradient(120% 80% at 18% 0%, #fffdf6 0%, rgba(255, 253, 246, 0) 62%),
++    linear-gradient(180deg, #fbf9f1 0%, #f9f5e8 100%);
++  -webkit-print-color-adjust: exact;
++  print-color-adjust: exact;
++}
++.ticket-card * {
++  -webkit-print-color-adjust: exact;
++  print-color-adjust: exact;
++}
++
++/* fine diamond crosshatch over the whole paper (vector tile, resolution independent) */
++.tk-hatch {
++  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='26' height='26'%3E%3Cpath d='M0 13L13 0L26 13L13 26Z' fill='none' stroke='%23b8964a' stroke-opacity='.17' stroke-width='1'/%3E%3C/svg%3E");
++  background-size: 26px 26px;
++}
++
++/* champagne right-hand section (desktop panel; the stacked mobile stub paints the same on itself) */
++.tk-stub-bg {
++  background-color: #f1e7d0;
++  background-image:
++    radial-gradient(90% 55% at 72% 58%, rgba(255, 246, 222, 0.85), rgba(255, 246, 222, 0) 72%),
++    linear-gradient(180deg, #f3ead4 0%, #f1e7d0 55%, #eddfc2 100%);
++}
++@media (min-width: 768px) {
++  .tk-stub.tk-stub-bg {
++    background: none;
++  }
++  /* vertical dashed divider: starts under the navy header, stops above the bottom notch */
++  .tk-stub::before {
++    content: "";
++    position: absolute;
++    left: 0;
++    top: calc(var(--tk-hdr, 104px) + 14px);
++    bottom: 22px;
++    border-left: 2px dashed rgba(168, 138, 70, 0.55);
++    pointer-events: none;
++  }
++}
++
++/* navy header band: sits behind the existing <header>, bleeds to the ticket edges and across the stub */
++.tk-head {
++  position: relative;
++}
++.tk-head::after {
++  content: "";
++  position: absolute;
++  z-index: -10;
++  pointer-events: none;
++  top: -2rem;
++  bottom: calc(-1.5rem - 1px);
++  left: -1.5rem;
++  right: -1.5rem;
++  background:
++    linear-gradient(90deg, #b8964a, #ecd9a6 50%, #b8964a) left bottom / 100% 3px no-repeat,
++    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='26' height='26'%3E%3Cpath d='M0 13L13 0L26 13L13 26Z' fill='none' stroke='%23d8c18a' stroke-opacity='.15' stroke-width='1'/%3E%3C/svg%3E") 0 0 / 26px 26px,
++    radial-gradient(70% 170% at 88% 0%, rgba(52, 88, 160, 0.5), rgba(52, 88, 160, 0) 70%),
++    linear-gradient(100deg, #0c1630 0%, #101d3a 42%, #172849 100%);
++}
++@media (min-width: 640px) {
++  .tk-head::after {
++    top: -2.5rem;
++    bottom: calc(-1.75rem - 1px);
++    left: -2.5rem;
++    right: -2.5rem;
++  }
++}
++@media (min-width: 768px) {
++  .tk-head::after {
++    right: calc(-2.5rem - 300px);
++  }
++}
++
++/* pale band behind the route row, with a gold hairline under it (the existing divider) */
++.tk-route {
++  position: relative;
++}
++.tk-route::before {
++  content: "";
++  position: absolute;
++  z-index: -10;
++  pointer-events: none;
++  inset: -1.5rem -1.5rem;
++  background: linear-gradient(180deg, rgba(236, 231, 214, 0.78), rgba(241, 236, 221, 0.62));
++}
++@media (min-width: 640px) {
++  .tk-route::before {
++    inset: -1.75rem -2.5rem;
++  }
++}
++
++/* keep the stub notches paper-coloured (not page-dark) when printing */
++@media print {
++  .ticket-card .bg-ink {
++    background: #fff !important;
++  }
++}
+diff --git a/src/components/TicketCard.tsx b/src/components/TicketCard.tsx
+index 8916531..0ce25ee 100644
+--- a/src/components/TicketCard.tsx
++++ b/src/components/TicketCard.tsx
+@@ -1,11 +1,28 @@
+ "use client";
+ 
+-import { useMemo, useState } from "react";
++import { useLayoutEffect, useMemo, useRef, useState } from "react";
+ import { Download, FileText, Printer } from "lucide-react";
+ import type { TicketData } from "@/lib/types";
+ import { downloadTicketPdf, downloadTicketPng, formatBookedAt, formatTravelDate, qrMatrix, ticketUrl } from "@/lib/ticketRender";
+ 
+-const GOLD = "#d7b46a";
++// Navy used for the bus mark (text on the ivory / champagne areas uses darker gold and slate inks).
++const INK = "#101d3a";
++
++/** Small bus mark (navy body, champagne windows) used in the route ornament. */
++function BusMark() {
++  return (
++    <svg viewBox="0 0 40 30" className="h-6 w-8 sm:h-7 sm:w-10" aria-hidden>
++      <rect x="2" y="2" width="36" height="21" rx="6" fill={INK} />
++      <rect x="7" y="7" width="5.5" height="6" rx="1.2" fill="#ecd9a6" />
++      <rect x="14.5" y="7" width="5.5" height="6" rx="1.2" fill="#ecd9a6" />
++      <rect x="22" y="7" width="5.5" height="6" rx="1.2" fill="#ecd9a6" />
++      <rect x="29.5" y="7" width="5.5" height="6" rx="1.2" fill="#ecd9a6" />
++      <rect x="2" y="16" width="36" height="1.6" fill="#d8c18a" />
++      <circle cx="11" cy="24" r="4" fill={INK} stroke="#faf8f0" strokeWidth="1.2" />
++      <circle cx="29" cy="24" r="4" fill={INK} stroke="#faf8f0" strokeWidth="1.2" />
++    </svg>
++  );
++}
+ 
+ /** QR code as one SVG path (runs of dark modules), crisp at any size and in print. */
+ function Qr({ text }: { text: string }) {
+@@ -28,7 +45,7 @@ function Qr({ text }: { text: string }) {
+     return { d: path, n: m.length };
+   }, [text]);
+   return (
+-    <div className="rounded-lg bg-[#f4efe2] p-2.5">
++    <div className="rounded-lg bg-[#fffdf6] p-2.5 ring-1 ring-[#d8c18a]">
+       <svg viewBox={`0 0 ${n} ${n}`} className="block h-28 w-28 sm:h-32 sm:w-32" shapeRendering="crispEdges" role="img" aria-label="QR code linking to this ticket">
+         <path d={d} fill="#050a16" />
+       </svg>
+@@ -37,14 +54,14 @@ function Qr({ text }: { text: string }) {
+ }
+ 
+ function Label({ children }: { children: React.ReactNode }) {
+-  return <p className="text-[10px] font-semibold uppercase tracking-[0.28em] text-[#9c8450]">{children}</p>;
++  return <p className="text-[10px] font-semibold uppercase tracking-[0.28em] text-[#8a6f33]">{children}</p>;
+ }
+ 
+ function Detail({ label, children, className = "" }: { label: string; children: React.ReactNode; className?: string }) {
+   return (
+     <div className={className}>
+       <Label>{label}</Label>
+-      <div className="mt-1.5 font-display text-[17px] leading-snug text-[#f6f1e4] sm:text-xl">{children}</div>
++      <div className="mt-1.5 font-display text-[17px] leading-snug text-[#101d3a] sm:text-xl">{children}</div>
+     </div>
+   );
+ }
+@@ -54,25 +71,46 @@ export function TicketCard({ ticket: t }: { ticket: TicketData }) {
+   const cancelled = t.status === "CANCELLED";
+   const link = ticketUrl(t.reference);
+ 
++  // The navy header band bleeds across the stub on wide layouts, so the stub content starts below it.
++  // Measure where the band ends (the rule under the header) and expose it as --tk-hdr.
++  const cardRef = useRef<HTMLElement>(null);
++  const ruleRef = useRef<HTMLDivElement>(null);
++  useLayoutEffect(() => {
++    const card = cardRef.current;
++    const rule = ruleRef.current;
++    if (!card || !rule) return;
++    const measure = () => {
++      const h = rule.getBoundingClientRect().bottom - card.getBoundingClientRect().top;
++      if (h > 0) card.style.setProperty("--tk-hdr", `${Math.round(h)}px`);
++    };
++    measure();
++    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(measure) : null;
++    ro?.observe(card);
++    document.fonts?.ready.then(measure).catch(() => {});
++    return () => ro?.disconnect();
++  }, []);
++
+   return (
+     <article
+-      className="print-area ticket-card relative overflow-hidden rounded-2xl text-[#f6f1e4] shadow-[0_40px_90px_-30px_rgba(0,0,0,0.9)]"
+-      style={{ background: "linear-gradient(135deg,#111d36 0%,#0b1426 55%,#050a16 100%)" }}
++      ref={cardRef}
++      className="print-area ticket-card relative overflow-hidden rounded-2xl shadow-[0_40px_90px_-30px_rgba(0,0,0,0.9)]"
+       aria-label={`Ticket ${t.reference}`}
+     >
+-      {/* double gold frame */}
+-      <div className="pointer-events-none absolute inset-[5px] rounded-[13px] border border-[#d7b46a]" />
+-      <div className="pointer-events-none absolute inset-[10px] rounded-[9px] border border-[#d7b46a]/35" />
+-      {/* guilloche hairlines */}
++      {/* paper texture (behind everything) and champagne stub panel */}
++      <div className="tk-hatch pointer-events-none absolute inset-0 -z-30" aria-hidden />
++      <div className="tk-stub-bg pointer-events-none absolute inset-y-0 right-0 -z-20 hidden w-[300px] md:block" aria-hidden />
++      {/* gold frame: outer ring + two fine inner lines */}
+       <div
+-        className="pointer-events-none absolute inset-0 opacity-[0.07]"
+-        style={{ backgroundImage: `repeating-radial-gradient(circle at -4% 120%, transparent 0 22px, ${GOLD} 22px 23px)` }}
++        className="pointer-events-none absolute inset-0 rounded-2xl"
++        style={{ boxShadow: "inset 0 0 0 3px #d8c18a, inset 0 0 0 4px rgba(158,122,48,0.55)" }}
+       />
++      <div className="pointer-events-none absolute inset-[7px] rounded-[10px] border border-[#d8c18a]/80" />
++      <div className="pointer-events-none absolute inset-[12px] rounded-[6px] border border-[#d8c18a]/35" />
+ 
+       <div className="relative grid md:grid-cols-[1fr_300px]">
+         {/* ------------------------------ main ------------------------------ */}
+         <div className="px-6 pb-7 pt-8 sm:px-10 sm:pb-9 sm:pt-10">
+-          <header className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
++          <header className="tk-head flex flex-wrap items-center justify-between gap-x-6 gap-y-3 text-[#f6f1e4]">
+             <div className="flex items-center gap-4">
+               <span className="grid h-11 w-11 shrink-0 rotate-45 place-items-center border border-[#d7b46a]">
+                 <span className="-rotate-45 font-display text-lg text-[#d7b46a]">K</span>
+@@ -88,28 +126,26 @@ export function TicketCard({ ticket: t }: { ticket: TicketData }) {
+             </div>
+           </header>
+ 
+-          <div className="my-6 h-px bg-[#d7b46a]/45 sm:my-7" />
++          <div ref={ruleRef} className="my-6 h-px bg-[#d7b46a]/45 sm:my-7" />
+ 
+           {/* route */}
+-          <div className="grid grid-cols-[1fr_auto_1fr] items-end gap-3 sm:gap-6">
++          <div className="tk-route grid grid-cols-[1fr_auto_1fr] items-end gap-3 sm:gap-6">
+             <div className="min-w-0">
+-              <p className="text-[10px] font-semibold uppercase tracking-[0.3em] text-[#d7b46a]">Departure</p>
++              <p className="text-[10px] font-semibold uppercase tracking-[0.3em] text-[#8a6d2f]">Departure</p>
+               <p className="mt-2 break-words font-display text-[26px] leading-none sm:text-5xl">{t.from}</p>
+             </div>
+             <div className="flex items-center gap-2 pb-1.5 sm:pb-3" aria-hidden>
+-              <span className="hidden h-px w-10 border-t border-dotted border-[#d7b46a] sm:block md:w-16" />
+-              <span className="grid h-6 w-6 place-items-center rounded-full border border-[#d7b46a]/70">
+-                <span className="h-2 w-2 rotate-45 bg-[#d7b46a]" />
+-              </span>
+-              <span className="hidden h-px w-10 border-t border-dotted border-[#d7b46a] sm:block md:w-16" />
++              <span className="hidden h-px w-10 border-t border-dotted border-[#b8964a] sm:block md:w-16" />
++              <BusMark />
++              <span className="hidden h-px w-10 border-t border-dotted border-[#b8964a] sm:block md:w-16" />
+             </div>
+             <div className="min-w-0 text-right">
+-              <p className="text-[10px] font-semibold uppercase tracking-[0.3em] text-[#d7b46a]">Destination</p>
++              <p className="text-[10px] font-semibold uppercase tracking-[0.3em] text-[#8a6d2f]">Destination</p>
+               <p className="mt-2 break-words font-display text-[26px] leading-none sm:text-5xl">{t.to}</p>
+             </div>
+           </div>
+ 
+-          <div className="my-6 h-px bg-white/10 sm:my-7" />
++          <div className="my-6 h-px bg-[#b8964a]/45 sm:my-7" />
+ 
+           <div className="grid grid-cols-2 gap-x-6 gap-y-6 sm:grid-cols-3">
+             <div className="col-span-2 sm:col-span-3">
+@@ -124,11 +160,11 @@ export function TicketCard({ ticket: t }: { ticket: TicketData }) {
+             </Detail>
+             <Detail label="Coach" className="col-span-2 sm:col-span-1">
+               {t.busName}
+-              <span className="mt-0.5 block font-sans text-xs text-[#98a3ba]">{t.busNumber}</span>
++              <span className="mt-0.5 block font-sans text-xs text-[#5d6781]">{t.busNumber}</span>
+             </Detail>
+           </div>
+ 
+-          <div className="my-6 h-px bg-white/10 sm:my-7" />
++          <div className="my-6 h-px bg-[#b8964a]/45 sm:my-7" />
+ 
+           <div className="grid grid-cols-2 gap-x-6 gap-y-5 sm:grid-cols-3">
+             <Detail label="Seat position" className="col-span-2 sm:col-span-1">
+@@ -138,25 +174,25 @@ export function TicketCard({ ticket: t }: { ticket: TicketData }) {
+               <span className="text-base sm:text-lg">{formatBookedAt(t.bookedAt)}</span>
+             </Detail>
+             <Detail label="Ticket ID">
+-              <span className="break-all font-mono text-base font-semibold tracking-wider text-[#ecd9a6] sm:text-lg">{t.reference}</span>
++              <span className="break-all font-mono text-base font-semibold tracking-wider text-[#7a5c1c] sm:text-lg">{t.reference}</span>
+             </Detail>
+           </div>
+ 
+-          <p className="mt-7 text-[10px] font-medium uppercase tracking-[0.24em] text-[#98a3ba]/80">Present this ticket at boarding | Non-transferable</p>
++          <p className="mt-7 text-[10px] font-medium uppercase tracking-[0.24em] text-[#5d6781]">Present this ticket at boarding | Non-transferable</p>
+         </div>
+ 
+         {/* ------------------------------ stub ------------------------------ */}
+-        <div className="relative flex flex-col items-center border-t border-dashed border-[#d7b46a]/55 px-6 pb-8 pt-8 text-center md:border-l md:border-t-0 md:px-5 md:py-10">
++        <div className="tk-stub tk-stub-bg relative flex flex-col items-center border-t border-dashed border-[#a88a46]/60 px-6 pb-8 pt-8 text-center md:border-t-0 md:px-5 md:pb-10 md:pt-[calc(var(--tk-hdr,104px)+22px)]">
+           <span className="absolute -left-3 -top-3 hidden h-6 w-6 rounded-full border border-[#d7b46a] bg-ink md:block md:left-[-13px]" aria-hidden />
+           <span className="absolute -bottom-3 hidden h-6 w-6 rounded-full border border-[#d7b46a] bg-ink md:block md:left-[-13px]" aria-hidden />
+           <span className="absolute -top-3 left-[-13px] h-6 w-6 rounded-full border border-[#d7b46a] bg-ink md:hidden" aria-hidden />
+           <span className="absolute -top-3 right-[-13px] h-6 w-6 rounded-full border border-[#d7b46a] bg-ink md:hidden" aria-hidden />
+ 
+-          <p className="text-[10px] font-semibold uppercase tracking-[0.4em] text-[#d7b46a]">Seat</p>
+-          <p className="font-display text-[88px] font-medium leading-none text-[#ecd9a6] sm:text-[104px]">{t.seatLabel}</p>
++          <p className="text-[10px] font-semibold uppercase tracking-[0.4em] text-[#8a6d2f]">Seat</p>
++          <p className="font-display text-[88px] font-medium leading-none text-[#101d3a] sm:text-[104px]">{t.seatLabel}</p>
+           <span
+             className={`mt-4 inline-block rounded-full border px-5 py-2 text-[11px] font-bold uppercase tracking-[0.3em] ${
+-              cancelled ? "border-[#d27a7a] text-[#e6a0a0]" : "border-[#d7b46a] text-[#d7b46a]"
++              cancelled ? "border-[#b03a3a] text-[#9b2c2c]" : "border-[#b8964a] text-[#8a6d2f]"
+             }`}
+           >
+             {cancelled ? "Cancelled" : "Confirmed"}
+@@ -164,8 +200,8 @@ export function TicketCard({ ticket: t }: { ticket: TicketData }) {
+           <div className="mt-6">
+             <Qr text={link} />
+           </div>
+-          <p className="mt-3 text-[10px] font-semibold uppercase tracking-[0.26em] text-[#98a3ba]">Scan to view ticket</p>
+-          <p className="mt-1.5 font-mono text-base font-semibold tracking-[0.12em] text-[#ecd9a6]">{t.reference}</p>
++          <p className="mt-3 text-[10px] font-semibold uppercase tracking-[0.26em] text-[#5d6781]">Scan to view ticket</p>
++          <p className="mt-1.5 font-mono text-base font-semibold tracking-[0.12em] text-[#7a5c1c]">{t.reference}</p>
+         </div>
+       </div>
+     </article>
+diff --git a/src/lib/ticketRender.ts b/src/lib/ticketRender.ts
+index 0a81b81..3020a7c 100644
+--- a/src/lib/ticketRender.ts
++++ b/src/lib/ticketRender.ts
+@@ -1,6 +1,7 @@
+ /**
+  * Premium ticket artwork for download. The on-screen ticket (components/TicketCard.tsx) and this canvas drawing share one
+- * visual language: deep navy, champagne gold, serif display type, hairline rules and a perforated stub with a QR code.
++ * visual language: deep navy header with a diamond pattern, warm ivory crosshatch body, champagne gold frame and rules,
++ * serif display type and a perforated champagne stub with a QR code.
+  * The downloaded files (PNG and single-page PDF) are rendered from the same booking data the API returned.
+  */
+ import QRCode from "qrcode";
+@@ -9,14 +10,18 @@ import type { TicketData } from "./types";
+ export const TICKET_W = 1800;
+ export const TICKET_H = 800;
+ 
+-const NAVY_0 = "#050a16";
+-const NAVY_1 = "#0b1426";
+-const NAVY_2 = "#111d36";
+ const GOLD = "#d7b46a";
+ const GOLD_SOFT = "#ecd9a6";
+ const GOLD_DIM = "#9c8450";
+ const IVORY = "#f6f1e4";
+ const MUTED = "#98a3ba";
++// Inks for text on the ivory / champagne areas of the premium background.
++const INK = "#101d3a";
++const GOLD_TXT = "#8a6f33";
++const GOLD_DEEP = "#7a5c1c";
++const MUTED_TXT = "#5d6781";
++/** Colour of the area around the ticket in the PDF page (and behind the rounded corners of the flattened JPEG). */
++const PAGE = "#f4efe2";
+ 
+ const SERIF = "'Iowan Old Style', 'Palatino Linotype', Palatino, 'Book Antiqua', Georgia, 'Times New Roman', serif";
+ const SANS = "system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif";
+@@ -114,6 +119,50 @@ function diamond(g: Ctx, x: number, y: number, r: number, fill = true) {
+   else g.stroke();
+ }
+ 
++/** Diamond crosshatch: two families of 45 degree hairlines, `step` px apart horizontally. */
++function hatch(g: Ctx, x: number, y: number, w: number, h: number, step: number, color: string) {
++  g.save();
++  g.beginPath();
++  g.rect(x, y, w, h);
++  g.clip();
++  g.strokeStyle = color;
++  g.lineWidth = 1.1;
++  g.beginPath();
++  for (let d = -h; d < w + h; d += step) {
++    g.moveTo(x + d, y);
++    g.lineTo(x + d + h, y + h);
++    g.moveTo(x + d + h, y);
++    g.lineTo(x + d, y + h);
++  }
++  g.stroke();
++  g.restore();
++}
++
++/** Minimal front-view bus mark: navy body, champagne windows and stripe, two wheels. */
++function busMark(g: Ctx, cx: number, cy: number) {
++  g.fillStyle = INK;
++  g.beginPath();
++  g.roundRect(cx - 34, cy - 24, 68, 38, 11);
++  g.fill();
++  g.fillStyle = GOLD_SOFT;
++  for (let i = 0; i < 4; i++) {
++    g.beginPath();
++    g.roundRect(cx - 25 + i * 16, cy - 16, 11, 12, 2.5);
++    g.fill();
++  }
++  g.fillStyle = "#d8c18a";
++  g.fillRect(cx - 34, cy - 1, 68, 3.2);
++  for (const dx of [-19, 19]) {
++    g.beginPath();
++    g.arc(cx + dx, cy + 15, 7.5, 0, Math.PI * 2);
++    g.fillStyle = INK;
++    g.fill();
++    g.strokeStyle = "#faf8f0";
++    g.lineWidth = 2.4;
++    g.stroke();
++  }
++}
++
+ export function drawTicket(canvas: HTMLCanvasElement, t: TicketData, qr: boolean[][]) {
+   const W = TICKET_W;
+   const H = TICKET_H;
+@@ -123,44 +172,83 @@ export function drawTicket(canvas: HTMLCanvasElement, t: TicketData, qr: boolean
+   const STUB_X = 1330;
+   const cancelled = t.status === "CANCELLED";
+ 
+-  /* base */
+-  const bg = g.createLinearGradient(0, 0, W, H);
+-  bg.addColorStop(0, NAVY_2);
+-  bg.addColorStop(0.55, NAVY_1);
+-  bg.addColorStop(1, NAVY_0);
+-  g.fillStyle = bg;
+-  g.fillRect(0, 0, W, H);
++  const R = 44; // outer corner radius
++  const HEAD_B = 170; // bottom edge of the navy header band
++  const ROUTE_B = 332; // bottom edge of the pale route band
+ 
+-  /* subtle guilloche: concentric hairline arcs from the lower-left, clipped to the main panel */
++  /* everything below is clipped to the rounded ticket outline (corners stay transparent in the PNG) */
+   g.save();
+   g.beginPath();
+-  g.rect(0, 0, STUB_X, H);
++  g.roundRect(0, 0, W, H, R);
+   g.clip();
+-  g.strokeStyle = "rgba(215,180,106,0.055)";
+-  g.lineWidth = 1.2;
+-  for (let r = 120; r < 1500; r += 26) {
+-    g.beginPath();
+-    g.arc(-80, H + 120, r, 0, Math.PI * 2);
+-    g.stroke();
+-  }
+-  g.restore();
+ 
+-  /* champagne glow behind the seat number on the stub */
+-  const glow = g.createRadialGradient(1565, 200, 10, 1565, 200, 330);
+-  glow.addColorStop(0, "rgba(215,180,106,0.13)");
+-  glow.addColorStop(1, "rgba(215,180,106,0)");
+-  g.fillStyle = glow;
++  /* warm ivory paper with a very faint diamond crosshatch */
++  const paper = g.createLinearGradient(0, 0, 0, H);
++  paper.addColorStop(0, "#fdfbf4");
++  paper.addColorStop(1, "#f8f3e4");
++  g.fillStyle = paper;
++  g.fillRect(0, 0, W, H);
++  hatch(g, 0, 0, W, H, 34, "rgba(184,150,74,0.14)");
++
++  /* champagne stub panel */
++  const stubBg = g.createLinearGradient(0, 0, 0, H);
++  stubBg.addColorStop(0, "#f3ead4");
++  stubBg.addColorStop(0.55, "#f1e7d0");
++  stubBg.addColorStop(1, "#eddfc2");
++  g.fillStyle = stubBg;
+   g.fillRect(STUB_X, 0, W - STUB_X, H);
++  const glow = g.createRadialGradient(1590, 470, 10, 1590, 470, 340);
++  glow.addColorStop(0, "rgba(255,246,222,0.85)");
++  glow.addColorStop(1, "rgba(255,246,222,0)");
++  g.fillStyle = glow;
++  g.fillRect(STUB_X, HEAD_B, W - STUB_X, H - HEAD_B);
++
++  /* pale band behind the route row */
++  g.fillStyle = "rgba(236,231,214,0.78)";
++  g.fillRect(0, HEAD_B, STUB_X, ROUTE_B - HEAD_B);
++  hatch(g, 0, HEAD_B, STUB_X, ROUTE_B - HEAD_B, 34, "rgba(184,150,74,0.10)");
++
++  /* deep navy header across the full width, diamond pattern and champagne rule */
++  const navy = g.createLinearGradient(0, 0, W, 0);
++  navy.addColorStop(0, "#0c1630");
++  navy.addColorStop(0.42, "#101d3a");
++  navy.addColorStop(1, "#172849");
++  g.fillStyle = navy;
++  g.fillRect(0, 0, W, HEAD_B);
++  const sheen = g.createRadialGradient(W * 0.88, 0, 10, W * 0.88, 0, 620);
++  sheen.addColorStop(0, "rgba(52,88,160,0.45)");
++  sheen.addColorStop(1, "rgba(52,88,160,0)");
++  g.fillStyle = sheen;
++  g.fillRect(0, 0, W, HEAD_B);
++  hatch(g, 0, 0, W, HEAD_B, 34, "rgba(216,193,138,0.15)");
++  const rule = g.createLinearGradient(0, 0, W, 0);
++  rule.addColorStop(0, "#b8964a");
++  rule.addColorStop(0.5, "#ecd9a6");
++  rule.addColorStop(1, "#b8964a");
++  g.fillStyle = rule;
++  g.fillRect(0, HEAD_B - 4, W, 4);
++  g.restore();
+ 
+-  /* double frame */
+-  g.strokeStyle = GOLD;
+-  g.lineWidth = 2.5;
+-  g.strokeRect(26, 26, W - 52, H - 52);
+-  g.strokeStyle = "rgba(215,180,106,0.38)";
++  /* gold frame: outer ring plus two fine inner lines */
++  const ring = g.createLinearGradient(0, 0, W, H);
++  ring.addColorStop(0, "#c9a85c");
++  ring.addColorStop(0.5, "#ecd9a6");
++  ring.addColorStop(1, "#c9a85c");
++  g.strokeStyle = ring;
++  g.lineWidth = 6;
++  g.beginPath();
++  g.roundRect(3, 3, W - 6, H - 6, R - 3);
++  g.stroke();
++  g.strokeStyle = "rgba(216,193,138,0.8)";
++  g.lineWidth = 1.6;
++  g.beginPath();
++  g.roundRect(17, 17, W - 34, H - 34, R - 17);
++  g.stroke();
++  g.strokeStyle = "rgba(216,193,138,0.38)";
+   g.lineWidth = 1.2;
+-  g.strokeRect(38, 38, W - 76, H - 76);
+-  g.fillStyle = GOLD;
+-  for (const [cx, cy] of [[26, 26], [W - 26, 26], [26, H - 26], [W - 26, H - 26]]) diamond(g, cx, cy, 8);
++  g.beginPath();
++  g.roundRect(28, 28, W - 56, H - 56, R - 28);
++  g.stroke();
+ 
+   /* ---------- header ---------- */
+   const PAD = 96;
+@@ -190,19 +278,12 @@ export function drawTicket(canvas: HTMLCanvasElement, t: TicketData, qr: boolean
+   g.font = `600 15px ${SANS}`;
+   tracked(g, fit(g, t.busType.toUpperCase(), 420), RX1, 136, 3.5, "right");
+ 
+-  g.strokeStyle = "rgba(215,180,106,0.45)";
+-  g.lineWidth = 1.2;
+-  g.beginPath();
+-  g.moveTo(PAD, 168);
+-  g.lineTo(RX1, 168);
+-  g.stroke();
+-
+   /* ---------- route ---------- */
+-  g.fillStyle = GOLD;
++  g.fillStyle = "#8a6d2f";
+   g.font = `600 14px ${SANS}`;
+   tracked(g, "DEPARTURE", RX0, 214, 4.5);
+   tracked(g, "DESTINATION", RX1, 214, 4.5, "right");
+-  g.fillStyle = IVORY;
++  g.fillStyle = INK;
+   g.font = `500 62px ${SERIF}`;
+   g.textAlign = "left";
+   g.fillText(fit(g, t.from, 400), RX0, 280);
+@@ -211,38 +292,32 @@ export function drawTicket(canvas: HTMLCanvasElement, t: TicketData, qr: boolean
+   g.textAlign = "left";
+ 
+   const mid = (RX0 + RX1) / 2;
+-  g.strokeStyle = GOLD;
++  g.strokeStyle = "#b8964a";
+   g.lineWidth = 1.5;
+   g.setLineDash([2, 9]);
+   g.beginPath();
+   g.moveTo(RX0 + 320, 262);
+-  g.lineTo(mid - 30, 262);
+-  g.moveTo(mid + 30, 262);
++  g.lineTo(mid - 52, 262);
++  g.moveTo(mid + 52, 262);
+   g.lineTo(RX1 - 320, 262);
+   g.stroke();
+   g.setLineDash([]);
+-  g.fillStyle = GOLD;
+-  diamond(g, mid, 262, 9);
+-  g.strokeStyle = "rgba(215,180,106,0.7)";
+-  g.lineWidth = 1.4;
+-  g.beginPath();
+-  g.arc(mid, 262, 19, 0, Math.PI * 2);
+-  g.stroke();
++  busMark(g, mid, 258);
+ 
+   /* ---------- details ---------- */
+   const col = (i: number) => PAD + i * 372;
+   const label = (txt: string, x: number, y: number) => {
+-    g.fillStyle = GOLD_DIM;
++    g.fillStyle = GOLD_TXT;
+     g.font = `600 13px ${SANS}`;
+     tracked(g, txt.toUpperCase(), x, y, 3.6);
+   };
+-  const value = (txt: string, x: number, y: number, size = 28, maxW = 340, color = IVORY, family = SERIF, weight = 500) => {
++  const value = (txt: string, x: number, y: number, size = 28, maxW = 340, color = INK, family = SERIF, weight = 500) => {
+     g.fillStyle = color;
+     g.font = `${weight} ${size}px ${family}`;
+     g.fillText(fit(g, txt, maxW), x, y);
+   };
+ 
+-  g.strokeStyle = "rgba(255,255,255,0.08)";
++  g.strokeStyle = "rgba(184,150,74,0.5)";
+   g.lineWidth = 1;
+   g.beginPath();
+   g.moveTo(PAD, 332);
+@@ -250,21 +325,21 @@ export function drawTicket(canvas: HTMLCanvasElement, t: TicketData, qr: boolean
+   g.stroke();
+ 
+   label("Passenger", col(0), 380);
+-  value(t.passengerName, col(0), 426, 40, RX1 - PAD, IVORY, SERIF, 600);
++  value(t.passengerName, col(0), 426, 40, RX1 - PAD, INK, SERIF, 600);
+ 
+   label("Travel date", col(0), 492);
+   value(formatTravelDate(t.departureDate), col(0), 530, 25, 350);
+   label("Departure time and boarding", col(1), 492);
+   g.font = `500 25px ${SERIF}`;
+-  g.fillStyle = IVORY;
++  g.fillStyle = INK;
+   wrapLines(g, t.departureDetails, 340, 2).forEach((ln, i) => g.fillText(ln, col(1), 530 + i * 32));
+   label("Coach", col(2), 492);
+   value(t.busName, col(2), 530, 25, 330);
+-  g.fillStyle = MUTED;
++  g.fillStyle = MUTED_TXT;
+   g.font = `500 17px ${SANS}`;
+   g.fillText(fit(g, t.busNumber, 330), col(2), 560);
+ 
+-  g.strokeStyle = "rgba(255,255,255,0.08)";
++  g.strokeStyle = "rgba(184,150,74,0.5)";
+   g.lineWidth = 1;
+   g.beginPath();
+   g.moveTo(PAD, 600);
+@@ -273,33 +348,40 @@ export function drawTicket(canvas: HTMLCanvasElement, t: TicketData, qr: boolean
+ 
+   label("Seat position", col(0), 646);
+   g.font = `500 21px ${SERIF}`;
+-  g.fillStyle = IVORY;
++  g.fillStyle = INK;
+   wrapLines(g, t.seatDescription || "Passenger seat", 340, 2).forEach((ln, i) => g.fillText(ln, col(0), 682 + i * 28));
+   label("Booked on", col(1), 646);
+   value(formatBookedAt(t.bookedAt), col(1), 684, 22, 340);
+   label("Ticket ID", col(2), 646);
+-  value(t.reference, col(2), 684, 26, 340, GOLD_SOFT, MONO, 600);
++  value(t.reference, col(2), 684, 26, 340, GOLD_DEEP, MONO, 600);
+ 
+-  g.fillStyle = "rgba(152,163,186,0.8)";
++  g.fillStyle = MUTED_TXT;
+   g.font = `500 14px ${SANS}`;
+   tracked(g, "PRESENT THIS TICKET AT BOARDING  |  NON-TRANSFERABLE", PAD, 738, 2.8);
+ 
+   /* ---------- perforation ---------- */
+-  g.strokeStyle = "rgba(215,180,106,0.55)";
+-  g.lineWidth = 2;
+-  g.setLineDash([3, 12]);
++  g.strokeStyle = "rgba(168,138,70,0.6)";
++  g.lineWidth = 2.4;
++  g.setLineDash([4, 11]);
+   g.beginPath();
+-  g.moveTo(STUB_X, 66);
+-  g.lineTo(STUB_X, H - 66);
++  g.moveTo(STUB_X, HEAD_B + 34);
++  g.lineTo(STUB_X, H - 64);
+   g.stroke();
+   g.setLineDash([]);
+-  for (const y of [38, H - 38]) {
++  /* half-circle notches punched out of the top and bottom edges */
++  g.save();
++  g.globalCompositeOperation = "destination-out";
++  for (const y of [0, H]) {
+     g.beginPath();
+-    g.arc(STUB_X, y, 20, 0, Math.PI * 2);
+-    g.fillStyle = NAVY_0;
++    g.arc(STUB_X, y, 26, 0, Math.PI * 2);
+     g.fill();
+-    g.strokeStyle = GOLD;
+-    g.lineWidth = 2;
++  }
++  g.restore();
++  g.strokeStyle = GOLD;
++  g.lineWidth = 3;
++  for (const y of [0, H]) {
++    g.beginPath();
++    g.arc(STUB_X, y, 26, 0, Math.PI * 2);
+     g.stroke();
+   }
+ 
+@@ -308,41 +390,44 @@ export function drawTicket(canvas: HTMLCanvasElement, t: TicketData, qr: boolean
+   g.fillStyle = GOLD;
+   g.font = `600 14px ${SANS}`;
+   tracked(g, "SEAT", SC, 112, 6, "center");
+-  g.fillStyle = GOLD_SOFT;
+-  g.font = `500 168px ${SERIF}`;
++  g.fillStyle = INK;
++  g.font = `500 150px ${SERIF}`;
+   g.textAlign = "center";
+-  g.fillText(t.seatLabel, SC, 268);
++  g.fillText(t.seatLabel, SC, 330);
+   g.textAlign = "left";
+ 
+   g.font = `700 16px ${SANS}`;
+   const sw = 190;
+-  g.strokeStyle = cancelled ? "#d27a7a" : GOLD;
++  g.strokeStyle = cancelled ? "#b03a3a" : "#b8964a";
+   g.lineWidth = 1.8;
+   g.beginPath();
+-  g.roundRect(SC - sw / 2, 298, sw, 44, 22);
++  g.roundRect(SC - sw / 2, 354, sw, 42, 21);
+   g.stroke();
+-  g.fillStyle = cancelled ? "#e6a0a0" : GOLD;
+-  tracked(g, cancelled ? "CANCELLED" : "CONFIRMED", SC, 326, 4.5, "center");
++  g.fillStyle = cancelled ? "#9b2c2c" : GOLD_TXT;
++  tracked(g, cancelled ? "CANCELLED" : "CONFIRMED", SC, 381, 4.5, "center");
+ 
+   const qn = qr.length;
+-  const tile = 236;
+-  const pad = 18;
++  const tile = 206;
++  const pad = 15;
+   const tx = SC - tile / 2;
+-  const ty = 378;
+-  g.fillStyle = "#f4efe2";
++  const ty = 424;
++  g.fillStyle = "#fffdf6";
+   g.beginPath();
+   g.roundRect(tx, ty, tile, tile, 10);
+   g.fill();
++  g.strokeStyle = "#d8c18a";
++  g.lineWidth = 1.5;
++  g.stroke();
+   const cell = (tile - pad * 2) / qn;
+-  g.fillStyle = NAVY_0;
++  g.fillStyle = "#050a16";
+   for (let y = 0; y < qn; y++) for (let x = 0; x < qn; x++) if (qr[y][x]) g.fillRect(tx + pad + x * cell, ty + pad + y * cell, cell + 0.6, cell + 0.6);
+ 
+-  g.fillStyle = MUTED;
++  g.fillStyle = MUTED_TXT;
+   g.font = `600 12px ${SANS}`;
+-  tracked(g, "SCAN TO VIEW TICKET", SC, 646, 3.5, "center");
+-  g.fillStyle = GOLD_SOFT;
++  tracked(g, "SCAN TO VIEW TICKET", SC, 664, 3.5, "center");
++  g.fillStyle = GOLD_DEEP;
+   g.font = `600 22px ${MONO}`;
+-  tracked(g, t.reference, SC, 684, 2.5, "center");
++  tracked(g, t.reference, SC, 700, 2.5, "center");
+ }
+ 
+ /* -------------------------------- downloads -------------------------------- */
+@@ -378,7 +463,15 @@ export async function downloadTicketPng(t: TicketData) {
+ export async function downloadTicketPdf(t: TicketData) {
+   await document.fonts?.ready;
+   const c = render(t);
+-  const jpegUrl = c.toDataURL("image/jpeg", 0.95);
++  // JPEG has no alpha: flatten the rounded-corner ticket onto the page colour first.
++  const flat = document.createElement("canvas");
++  flat.width = c.width;
++  flat.height = c.height;
++  const fg = flat.getContext("2d")!;
++  fg.fillStyle = PAGE;
++  fg.fillRect(0, 0, flat.width, flat.height);
++  fg.drawImage(c, 0, 0);
++  const jpegUrl = flat.toDataURL("image/jpeg", 0.95);
+   const bin = atob(jpegUrl.slice(jpegUrl.indexOf(",") + 1));
+   const jpeg = new Uint8Array(bin.length);
+   for (let i = 0; i < bin.length; i++) jpeg[i] = bin.charCodeAt(i);
+@@ -391,7 +484,7 @@ export async function downloadTicketPdf(t: TicketData) {
+   const h = TICKET_H * scale;
+   const x = (PW - w) / 2;
+   const y = (PH - h) / 2;
+-  const content = `0.02 0.04 0.09 rg 0 0 ${PW} ${PH} re f q ${w.toFixed(2)} 0 0 ${h.toFixed(2)} ${x.toFixed(2)} ${y.toFixed(2)} cm /Im0 Do Q`;
++  const content = `0.957 0.937 0.886 rg 0 0 ${PW} ${PH} re f q ${w.toFixed(2)} 0 0 ${h.toFixed(2)} ${x.toFixed(2)} ${y.toFixed(2)} cm /Im0 Do Q`;
+ 
+   const enc = new TextEncoder();
+   const parts: Uint8Array[] = [];
+-- 
+2.39.5
+

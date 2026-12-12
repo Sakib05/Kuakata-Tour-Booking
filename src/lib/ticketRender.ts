@@ -1,6 +1,7 @@
 /**
  * Premium ticket artwork for download. The on-screen ticket (components/TicketCard.tsx) and this canvas drawing share one
- * visual language: deep navy, champagne gold, serif display type, hairline rules and a perforated stub with a QR code.
+ * visual language: deep navy header with a diamond pattern, warm ivory crosshatch body, champagne gold frame and rules,
+ * serif display type and a perforated champagne stub with a QR code.
  * The downloaded files (PNG and single-page PDF) are rendered from the same booking data the API returned.
  */
 import QRCode from "qrcode";
@@ -9,14 +10,18 @@ import type { TicketData } from "./types";
 export const TICKET_W = 1800;
 export const TICKET_H = 800;
 
-const NAVY_0 = "#050a16";
-const NAVY_1 = "#0b1426";
-const NAVY_2 = "#111d36";
 const GOLD = "#d7b46a";
 const GOLD_SOFT = "#ecd9a6";
 const GOLD_DIM = "#9c8450";
 const IVORY = "#f6f1e4";
 const MUTED = "#98a3ba";
+// Inks for text on the ivory / champagne areas of the premium background.
+const INK = "#101d3a";
+const GOLD_TXT = "#8a6f33";
+const GOLD_DEEP = "#7a5c1c";
+const MUTED_TXT = "#5d6781";
+/** Colour of the area around the ticket in the PDF page (and behind the rounded corners of the flattened JPEG). */
+const PAGE = "#f4efe2";
 
 const SERIF = "'Iowan Old Style', 'Palatino Linotype', Palatino, 'Book Antiqua', Georgia, 'Times New Roman', serif";
 const SANS = "system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif";
@@ -114,6 +119,50 @@ function diamond(g: Ctx, x: number, y: number, r: number, fill = true) {
   else g.stroke();
 }
 
+/** Diamond crosshatch: two families of 45 degree hairlines, `step` px apart horizontally. */
+function hatch(g: Ctx, x: number, y: number, w: number, h: number, step: number, color: string) {
+  g.save();
+  g.beginPath();
+  g.rect(x, y, w, h);
+  g.clip();
+  g.strokeStyle = color;
+  g.lineWidth = 1.1;
+  g.beginPath();
+  for (let d = -h; d < w + h; d += step) {
+    g.moveTo(x + d, y);
+    g.lineTo(x + d + h, y + h);
+    g.moveTo(x + d + h, y);
+    g.lineTo(x + d, y + h);
+  }
+  g.stroke();
+  g.restore();
+}
+
+/** Minimal front-view bus mark: navy body, champagne windows and stripe, two wheels. */
+function busMark(g: Ctx, cx: number, cy: number) {
+  g.fillStyle = INK;
+  g.beginPath();
+  g.roundRect(cx - 34, cy - 24, 68, 38, 11);
+  g.fill();
+  g.fillStyle = GOLD_SOFT;
+  for (let i = 0; i < 4; i++) {
+    g.beginPath();
+    g.roundRect(cx - 25 + i * 16, cy - 16, 11, 12, 2.5);
+    g.fill();
+  }
+  g.fillStyle = "#d8c18a";
+  g.fillRect(cx - 34, cy - 1, 68, 3.2);
+  for (const dx of [-19, 19]) {
+    g.beginPath();
+    g.arc(cx + dx, cy + 15, 7.5, 0, Math.PI * 2);
+    g.fillStyle = INK;
+    g.fill();
+    g.strokeStyle = "#faf8f0";
+    g.lineWidth = 2.4;
+    g.stroke();
+  }
+}
+
 export function drawTicket(canvas: HTMLCanvasElement, t: TicketData, qr: boolean[][]) {
   const W = TICKET_W;
   const H = TICKET_H;
@@ -123,44 +172,83 @@ export function drawTicket(canvas: HTMLCanvasElement, t: TicketData, qr: boolean
   const STUB_X = 1330;
   const cancelled = t.status === "CANCELLED";
 
-  /* base */
-  const bg = g.createLinearGradient(0, 0, W, H);
-  bg.addColorStop(0, NAVY_2);
-  bg.addColorStop(0.55, NAVY_1);
-  bg.addColorStop(1, NAVY_0);
-  g.fillStyle = bg;
-  g.fillRect(0, 0, W, H);
+  const R = 44; // outer corner radius
+  const HEAD_B = 170; // bottom edge of the navy header band
+  const ROUTE_B = 332; // bottom edge of the pale route band
 
-  /* subtle guilloche: concentric hairline arcs from the lower-left, clipped to the main panel */
+  /* everything below is clipped to the rounded ticket outline (corners stay transparent in the PNG) */
   g.save();
   g.beginPath();
-  g.rect(0, 0, STUB_X, H);
+  g.roundRect(0, 0, W, H, R);
   g.clip();
-  g.strokeStyle = "rgba(215,180,106,0.055)";
-  g.lineWidth = 1.2;
-  for (let r = 120; r < 1500; r += 26) {
-    g.beginPath();
-    g.arc(-80, H + 120, r, 0, Math.PI * 2);
-    g.stroke();
-  }
+
+  /* warm ivory paper with a very faint diamond crosshatch */
+  const paper = g.createLinearGradient(0, 0, 0, H);
+  paper.addColorStop(0, "#fdfbf4");
+  paper.addColorStop(1, "#f8f3e4");
+  g.fillStyle = paper;
+  g.fillRect(0, 0, W, H);
+  hatch(g, 0, 0, W, H, 34, "rgba(184,150,74,0.14)");
+
+  /* champagne stub panel */
+  const stubBg = g.createLinearGradient(0, 0, 0, H);
+  stubBg.addColorStop(0, "#f3ead4");
+  stubBg.addColorStop(0.55, "#f1e7d0");
+  stubBg.addColorStop(1, "#eddfc2");
+  g.fillStyle = stubBg;
+  g.fillRect(STUB_X, 0, W - STUB_X, H);
+  const glow = g.createRadialGradient(1590, 470, 10, 1590, 470, 340);
+  glow.addColorStop(0, "rgba(255,246,222,0.85)");
+  glow.addColorStop(1, "rgba(255,246,222,0)");
+  g.fillStyle = glow;
+  g.fillRect(STUB_X, HEAD_B, W - STUB_X, H - HEAD_B);
+
+  /* pale band behind the route row */
+  g.fillStyle = "rgba(236,231,214,0.78)";
+  g.fillRect(0, HEAD_B, STUB_X, ROUTE_B - HEAD_B);
+  hatch(g, 0, HEAD_B, STUB_X, ROUTE_B - HEAD_B, 34, "rgba(184,150,74,0.10)");
+
+  /* deep navy header across the full width, diamond pattern and champagne rule */
+  const navy = g.createLinearGradient(0, 0, W, 0);
+  navy.addColorStop(0, "#0c1630");
+  navy.addColorStop(0.42, "#101d3a");
+  navy.addColorStop(1, "#172849");
+  g.fillStyle = navy;
+  g.fillRect(0, 0, W, HEAD_B);
+  const sheen = g.createRadialGradient(W * 0.88, 0, 10, W * 0.88, 0, 620);
+  sheen.addColorStop(0, "rgba(52,88,160,0.45)");
+  sheen.addColorStop(1, "rgba(52,88,160,0)");
+  g.fillStyle = sheen;
+  g.fillRect(0, 0, W, HEAD_B);
+  hatch(g, 0, 0, W, HEAD_B, 34, "rgba(216,193,138,0.15)");
+  const rule = g.createLinearGradient(0, 0, W, 0);
+  rule.addColorStop(0, "#b8964a");
+  rule.addColorStop(0.5, "#ecd9a6");
+  rule.addColorStop(1, "#b8964a");
+  g.fillStyle = rule;
+  g.fillRect(0, HEAD_B - 4, W, 4);
   g.restore();
 
-  /* champagne glow behind the seat number on the stub */
-  const glow = g.createRadialGradient(1565, 200, 10, 1565, 200, 330);
-  glow.addColorStop(0, "rgba(215,180,106,0.13)");
-  glow.addColorStop(1, "rgba(215,180,106,0)");
-  g.fillStyle = glow;
-  g.fillRect(STUB_X, 0, W - STUB_X, H);
-
-  /* double frame */
-  g.strokeStyle = GOLD;
-  g.lineWidth = 2.5;
-  g.strokeRect(26, 26, W - 52, H - 52);
-  g.strokeStyle = "rgba(215,180,106,0.38)";
+  /* gold frame: outer ring plus two fine inner lines */
+  const ring = g.createLinearGradient(0, 0, W, H);
+  ring.addColorStop(0, "#c9a85c");
+  ring.addColorStop(0.5, "#ecd9a6");
+  ring.addColorStop(1, "#c9a85c");
+  g.strokeStyle = ring;
+  g.lineWidth = 6;
+  g.beginPath();
+  g.roundRect(3, 3, W - 6, H - 6, R - 3);
+  g.stroke();
+  g.strokeStyle = "rgba(216,193,138,0.8)";
+  g.lineWidth = 1.6;
+  g.beginPath();
+  g.roundRect(17, 17, W - 34, H - 34, R - 17);
+  g.stroke();
+  g.strokeStyle = "rgba(216,193,138,0.38)";
   g.lineWidth = 1.2;
-  g.strokeRect(38, 38, W - 76, H - 76);
-  g.fillStyle = GOLD;
-  for (const [cx, cy] of [[26, 26], [W - 26, 26], [26, H - 26], [W - 26, H - 26]]) diamond(g, cx, cy, 8);
+  g.beginPath();
+  g.roundRect(28, 28, W - 56, H - 56, R - 28);
+  g.stroke();
 
   /* ---------- header ---------- */
   const PAD = 96;
@@ -190,19 +278,12 @@ export function drawTicket(canvas: HTMLCanvasElement, t: TicketData, qr: boolean
   g.font = `600 15px ${SANS}`;
   tracked(g, fit(g, t.busType.toUpperCase(), 420), RX1, 136, 3.5, "right");
 
-  g.strokeStyle = "rgba(215,180,106,0.45)";
-  g.lineWidth = 1.2;
-  g.beginPath();
-  g.moveTo(PAD, 168);
-  g.lineTo(RX1, 168);
-  g.stroke();
-
   /* ---------- route ---------- */
-  g.fillStyle = GOLD;
+  g.fillStyle = "#8a6d2f";
   g.font = `600 14px ${SANS}`;
   tracked(g, "DEPARTURE", RX0, 214, 4.5);
   tracked(g, "DESTINATION", RX1, 214, 4.5, "right");
-  g.fillStyle = IVORY;
+  g.fillStyle = INK;
   g.font = `500 62px ${SERIF}`;
   g.textAlign = "left";
   g.fillText(fit(g, t.from, 400), RX0, 280);
@@ -211,38 +292,32 @@ export function drawTicket(canvas: HTMLCanvasElement, t: TicketData, qr: boolean
   g.textAlign = "left";
 
   const mid = (RX0 + RX1) / 2;
-  g.strokeStyle = GOLD;
+  g.strokeStyle = "#b8964a";
   g.lineWidth = 1.5;
   g.setLineDash([2, 9]);
   g.beginPath();
   g.moveTo(RX0 + 320, 262);
-  g.lineTo(mid - 30, 262);
-  g.moveTo(mid + 30, 262);
+  g.lineTo(mid - 52, 262);
+  g.moveTo(mid + 52, 262);
   g.lineTo(RX1 - 320, 262);
   g.stroke();
   g.setLineDash([]);
-  g.fillStyle = GOLD;
-  diamond(g, mid, 262, 9);
-  g.strokeStyle = "rgba(215,180,106,0.7)";
-  g.lineWidth = 1.4;
-  g.beginPath();
-  g.arc(mid, 262, 19, 0, Math.PI * 2);
-  g.stroke();
+  busMark(g, mid, 258);
 
   /* ---------- details ---------- */
   const col = (i: number) => PAD + i * 372;
   const label = (txt: string, x: number, y: number) => {
-    g.fillStyle = GOLD_DIM;
+    g.fillStyle = GOLD_TXT;
     g.font = `600 13px ${SANS}`;
     tracked(g, txt.toUpperCase(), x, y, 3.6);
   };
-  const value = (txt: string, x: number, y: number, size = 28, maxW = 340, color = IVORY, family = SERIF, weight = 500) => {
+  const value = (txt: string, x: number, y: number, size = 28, maxW = 340, color = INK, family = SERIF, weight = 500) => {
     g.fillStyle = color;
     g.font = `${weight} ${size}px ${family}`;
     g.fillText(fit(g, txt, maxW), x, y);
   };
 
-  g.strokeStyle = "rgba(255,255,255,0.08)";
+  g.strokeStyle = "rgba(184,150,74,0.5)";
   g.lineWidth = 1;
   g.beginPath();
   g.moveTo(PAD, 332);
@@ -250,21 +325,21 @@ export function drawTicket(canvas: HTMLCanvasElement, t: TicketData, qr: boolean
   g.stroke();
 
   label("Passenger", col(0), 380);
-  value(t.passengerName, col(0), 426, 40, RX1 - PAD, IVORY, SERIF, 600);
+  value(t.passengerName, col(0), 426, 40, RX1 - PAD, INK, SERIF, 600);
 
   label("Travel date", col(0), 492);
   value(formatTravelDate(t.departureDate), col(0), 530, 25, 350);
   label("Departure time and boarding", col(1), 492);
   g.font = `500 25px ${SERIF}`;
-  g.fillStyle = IVORY;
+  g.fillStyle = INK;
   wrapLines(g, t.departureDetails, 340, 2).forEach((ln, i) => g.fillText(ln, col(1), 530 + i * 32));
   label("Coach", col(2), 492);
   value(t.busName, col(2), 530, 25, 330);
-  g.fillStyle = MUTED;
+  g.fillStyle = MUTED_TXT;
   g.font = `500 17px ${SANS}`;
   g.fillText(fit(g, t.busNumber, 330), col(2), 560);
 
-  g.strokeStyle = "rgba(255,255,255,0.08)";
+  g.strokeStyle = "rgba(184,150,74,0.5)";
   g.lineWidth = 1;
   g.beginPath();
   g.moveTo(PAD, 600);
@@ -273,33 +348,40 @@ export function drawTicket(canvas: HTMLCanvasElement, t: TicketData, qr: boolean
 
   label("Seat position", col(0), 646);
   g.font = `500 21px ${SERIF}`;
-  g.fillStyle = IVORY;
+  g.fillStyle = INK;
   wrapLines(g, t.seatDescription || "Passenger seat", 340, 2).forEach((ln, i) => g.fillText(ln, col(0), 682 + i * 28));
   label("Booked on", col(1), 646);
   value(formatBookedAt(t.bookedAt), col(1), 684, 22, 340);
   label("Ticket ID", col(2), 646);
-  value(t.reference, col(2), 684, 26, 340, GOLD_SOFT, MONO, 600);
+  value(t.reference, col(2), 684, 26, 340, GOLD_DEEP, MONO, 600);
 
-  g.fillStyle = "rgba(152,163,186,0.8)";
+  g.fillStyle = MUTED_TXT;
   g.font = `500 14px ${SANS}`;
   tracked(g, "PRESENT THIS TICKET AT BOARDING  |  NON-TRANSFERABLE", PAD, 738, 2.8);
 
   /* ---------- perforation ---------- */
-  g.strokeStyle = "rgba(215,180,106,0.55)";
-  g.lineWidth = 2;
-  g.setLineDash([3, 12]);
+  g.strokeStyle = "rgba(168,138,70,0.6)";
+  g.lineWidth = 2.4;
+  g.setLineDash([4, 11]);
   g.beginPath();
-  g.moveTo(STUB_X, 66);
-  g.lineTo(STUB_X, H - 66);
+  g.moveTo(STUB_X, HEAD_B + 34);
+  g.lineTo(STUB_X, H - 64);
   g.stroke();
   g.setLineDash([]);
-  for (const y of [38, H - 38]) {
+  /* half-circle notches punched out of the top and bottom edges */
+  g.save();
+  g.globalCompositeOperation = "destination-out";
+  for (const y of [0, H]) {
     g.beginPath();
-    g.arc(STUB_X, y, 20, 0, Math.PI * 2);
-    g.fillStyle = NAVY_0;
+    g.arc(STUB_X, y, 26, 0, Math.PI * 2);
     g.fill();
-    g.strokeStyle = GOLD;
-    g.lineWidth = 2;
+  }
+  g.restore();
+  g.strokeStyle = GOLD;
+  g.lineWidth = 3;
+  for (const y of [0, H]) {
+    g.beginPath();
+    g.arc(STUB_X, y, 26, 0, Math.PI * 2);
     g.stroke();
   }
 
@@ -308,41 +390,44 @@ export function drawTicket(canvas: HTMLCanvasElement, t: TicketData, qr: boolean
   g.fillStyle = GOLD;
   g.font = `600 14px ${SANS}`;
   tracked(g, "SEAT", SC, 112, 6, "center");
-  g.fillStyle = GOLD_SOFT;
-  g.font = `500 168px ${SERIF}`;
+  g.fillStyle = INK;
+  g.font = `500 150px ${SERIF}`;
   g.textAlign = "center";
-  g.fillText(t.seatLabel, SC, 268);
+  g.fillText(t.seatLabel, SC, 330);
   g.textAlign = "left";
 
   g.font = `700 16px ${SANS}`;
   const sw = 190;
-  g.strokeStyle = cancelled ? "#d27a7a" : GOLD;
+  g.strokeStyle = cancelled ? "#b03a3a" : "#b8964a";
   g.lineWidth = 1.8;
   g.beginPath();
-  g.roundRect(SC - sw / 2, 298, sw, 44, 22);
+  g.roundRect(SC - sw / 2, 354, sw, 42, 21);
   g.stroke();
-  g.fillStyle = cancelled ? "#e6a0a0" : GOLD;
-  tracked(g, cancelled ? "CANCELLED" : "CONFIRMED", SC, 326, 4.5, "center");
+  g.fillStyle = cancelled ? "#9b2c2c" : GOLD_TXT;
+  tracked(g, cancelled ? "CANCELLED" : "CONFIRMED", SC, 381, 4.5, "center");
 
   const qn = qr.length;
-  const tile = 236;
-  const pad = 18;
+  const tile = 206;
+  const pad = 15;
   const tx = SC - tile / 2;
-  const ty = 378;
-  g.fillStyle = "#f4efe2";
+  const ty = 424;
+  g.fillStyle = "#fffdf6";
   g.beginPath();
   g.roundRect(tx, ty, tile, tile, 10);
   g.fill();
+  g.strokeStyle = "#d8c18a";
+  g.lineWidth = 1.5;
+  g.stroke();
   const cell = (tile - pad * 2) / qn;
-  g.fillStyle = NAVY_0;
+  g.fillStyle = "#050a16";
   for (let y = 0; y < qn; y++) for (let x = 0; x < qn; x++) if (qr[y][x]) g.fillRect(tx + pad + x * cell, ty + pad + y * cell, cell + 0.6, cell + 0.6);
 
-  g.fillStyle = MUTED;
+  g.fillStyle = MUTED_TXT;
   g.font = `600 12px ${SANS}`;
-  tracked(g, "SCAN TO VIEW TICKET", SC, 646, 3.5, "center");
-  g.fillStyle = GOLD_SOFT;
+  tracked(g, "SCAN TO VIEW TICKET", SC, 664, 3.5, "center");
+  g.fillStyle = GOLD_DEEP;
   g.font = `600 22px ${MONO}`;
-  tracked(g, t.reference, SC, 684, 2.5, "center");
+  tracked(g, t.reference, SC, 700, 2.5, "center");
 }
 
 /* -------------------------------- downloads -------------------------------- */
@@ -378,7 +463,15 @@ export async function downloadTicketPng(t: TicketData) {
 export async function downloadTicketPdf(t: TicketData) {
   await document.fonts?.ready;
   const c = render(t);
-  const jpegUrl = c.toDataURL("image/jpeg", 0.95);
+  // JPEG has no alpha: flatten the rounded-corner ticket onto the page colour first.
+  const flat = document.createElement("canvas");
+  flat.width = c.width;
+  flat.height = c.height;
+  const fg = flat.getContext("2d")!;
+  fg.fillStyle = PAGE;
+  fg.fillRect(0, 0, flat.width, flat.height);
+  fg.drawImage(c, 0, 0);
+  const jpegUrl = flat.toDataURL("image/jpeg", 0.95);
   const bin = atob(jpegUrl.slice(jpegUrl.indexOf(",") + 1));
   const jpeg = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) jpeg[i] = bin.charCodeAt(i);
@@ -391,7 +484,7 @@ export async function downloadTicketPdf(t: TicketData) {
   const h = TICKET_H * scale;
   const x = (PW - w) / 2;
   const y = (PH - h) / 2;
-  const content = `0.02 0.04 0.09 rg 0 0 ${PW} ${PH} re f q ${w.toFixed(2)} 0 0 ${h.toFixed(2)} ${x.toFixed(2)} ${y.toFixed(2)} cm /Im0 Do Q`;
+  const content = `0.957 0.937 0.886 rg 0 0 ${PW} ${PH} re f q ${w.toFixed(2)} 0 0 ${h.toFixed(2)} ${x.toFixed(2)} ${y.toFixed(2)} cm /Im0 Do Q`;
 
   const enc = new TextEncoder();
   const parts: Uint8Array[] = [];

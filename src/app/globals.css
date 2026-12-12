@@ -387,3 +387,112 @@ html { scroll-behavior: smooth; }
   .confirm-ring::after { animation-duration: 2.4s; }
   .confirm-core { animation: none; opacity: 0.8; }
 }
+
+/* ==========================================================================
+   Premium ticket background (navy header, ivory crosshatch body, champagne stub)
+   Purely decorative: every rule below is scoped to .ticket-card / .tk-* and only
+   paints behind the existing ticket content (negative z-index inside an isolated
+   stacking context). Colours: navy #101d3a / #172849, ivory #faf8f0,
+   champagne gold #d8c18a, pale beige #f1e7d0.
+   ========================================================================== */
+.ticket-card {
+  isolation: isolate;
+  color: #101d3a;
+  background-color: #faf8f0;
+  background-image:
+    radial-gradient(120% 80% at 18% 0%, #fffdf6 0%, rgba(255, 253, 246, 0) 62%),
+    linear-gradient(180deg, #fbf9f1 0%, #f9f5e8 100%);
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
+.ticket-card * {
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
+
+/* fine diamond crosshatch over the whole paper (vector tile, resolution independent) */
+.tk-hatch {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='26' height='26'%3E%3Cpath d='M0 13L13 0L26 13L13 26Z' fill='none' stroke='%23b8964a' stroke-opacity='.17' stroke-width='1'/%3E%3C/svg%3E");
+  background-size: 26px 26px;
+}
+
+/* champagne right-hand section (desktop panel; the stacked mobile stub paints the same on itself) */
+.tk-stub-bg {
+  background-color: #f1e7d0;
+  background-image:
+    radial-gradient(90% 55% at 72% 58%, rgba(255, 246, 222, 0.85), rgba(255, 246, 222, 0) 72%),
+    linear-gradient(180deg, #f3ead4 0%, #f1e7d0 55%, #eddfc2 100%);
+}
+@media (min-width: 768px) {
+  .tk-stub.tk-stub-bg {
+    background: none;
+  }
+  /* vertical dashed divider: starts under the navy header, stops above the bottom notch */
+  .tk-stub::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: calc(var(--tk-hdr, 104px) + 14px);
+    bottom: 22px;
+    border-left: 2px dashed rgba(168, 138, 70, 0.55);
+    pointer-events: none;
+  }
+}
+
+/* navy header band: sits behind the existing <header>, bleeds to the ticket edges and across the stub */
+.tk-head {
+  position: relative;
+}
+.tk-head::after {
+  content: "";
+  position: absolute;
+  z-index: -10;
+  pointer-events: none;
+  top: -2rem;
+  bottom: calc(-1.5rem - 1px);
+  left: -1.5rem;
+  right: -1.5rem;
+  background:
+    linear-gradient(90deg, #b8964a, #ecd9a6 50%, #b8964a) left bottom / 100% 3px no-repeat,
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='26' height='26'%3E%3Cpath d='M0 13L13 0L26 13L13 26Z' fill='none' stroke='%23d8c18a' stroke-opacity='.15' stroke-width='1'/%3E%3C/svg%3E") 0 0 / 26px 26px,
+    radial-gradient(70% 170% at 88% 0%, rgba(52, 88, 160, 0.5), rgba(52, 88, 160, 0) 70%),
+    linear-gradient(100deg, #0c1630 0%, #101d3a 42%, #172849 100%);
+}
+@media (min-width: 640px) {
+  .tk-head::after {
+    top: -2.5rem;
+    bottom: calc(-1.75rem - 1px);
+    left: -2.5rem;
+    right: -2.5rem;
+  }
+}
+@media (min-width: 768px) {
+  .tk-head::after {
+    right: calc(-2.5rem - 300px);
+  }
+}
+
+/* pale band behind the route row, with a gold hairline under it (the existing divider) */
+.tk-route {
+  position: relative;
+}
+.tk-route::before {
+  content: "";
+  position: absolute;
+  z-index: -10;
+  pointer-events: none;
+  inset: -1.5rem -1.5rem;
+  background: linear-gradient(180deg, rgba(236, 231, 214, 0.78), rgba(241, 236, 221, 0.62));
+}
+@media (min-width: 640px) {
+  .tk-route::before {
+    inset: -1.75rem -2.5rem;
+  }
+}
+
+/* keep the stub notches paper-coloured (not page-dark) when printing */
+@media print {
+  .ticket-card .bg-ink {
+    background: #fff !important;
+  }
+}
