@@ -1,0 +1,1942 @@
+From ba5de261064d52eef464516565ab36c5806792a9 Mon Sep 17 00:00:00 2001
+From: Kuakata Dev <dev@example.com>
+Date: Sat, 12 Dec 2026 08:10:21 +0000
+Subject: [PATCH] V7: faster cruising speed, automatic horns (no horn button),
+ emoji-free Lucide UI, 3D-first booking/explore layout
+
+---
+ CHANGES_V6.md                         |   2 +-
+ CHANGES_V7.md                         |  39 +++++
+ README.md                             |   3 +
+ package-lock.json                     |  76 +++++++++
+ package.json                          |   1 +
+ src/components/AdminClient.tsx        |  10 +-
+ src/components/BookingExperience.tsx  | 231 +++++++++++++-------------
+ src/components/BookingModal.tsx       |   4 +-
+ src/components/GenderPicker.tsx       |  11 +-
+ src/components/JourneyHud.tsx         | 217 ++++++++++++------------
+ src/components/LandingClient.tsx      |  28 +---
+ src/components/SeatMap2D.tsx          |   8 +-
+ src/components/TicketView.tsx         |  12 +-
+ src/components/ViewMenu.tsx           |  44 +++--
+ src/components/three/world/World.tsx  |   2 +-
+ src/components/three/world/config.ts  |   9 +-
+ src/components/three/world/store.ts   |  10 +-
+ src/components/three/world/traffic.ts | 146 ++++++++++++----
+ src/components/three/world/types.ts   |   2 +-
+ src/lib/vehicleAudio.ts               |  85 ++++------
+ tests/e2e/v7-ui.mjs                   | 139 ++++++++++++++++
+ tests/sim/speed-and-horns.ts          |  63 +++++++
+ 22 files changed, 748 insertions(+), 394 deletions(-)
+ create mode 100644 CHANGES_V7.md
+ create mode 100644 tests/e2e/v7-ui.mjs
+ create mode 100644 tests/sim/speed-and-horns.ts
+
+diff --git a/CHANGES_V6.md b/CHANGES_V6.md
+index c799cff..20a0ba2 100644
+--- a/CHANGES_V6.md
++++ b/CHANGES_V6.md
+@@ -13,7 +13,7 @@ Re-run `node scripts/build-livery-glyphs.mjs` if the wording ever changes.
+ Diesel engine (AudioWorklet; fallback oscillators) with gearbox model (audible shifts), idle lope, load; tyre / road / wind noise;
+ expansion-joint thumps on bridges; air-brake hiss; per-vehicle positional voices (HRTF on desktop, equal-power on mobile) with distance
+ attenuation, air-absorption low-pass, Doppler and pass-by whoosh for cars, SUVs, trucks, coaches, motorcycles, CNG auto-rickshaws;
+-horns (player's air horn — hold the Horn button or **H**; other vehicles' horns per type, rate-limited, max 2 at once, more in jams);
++horns (superseded in V7: horns are now fully automatic, there is no horn button or H key);
+ town / sea ambience; compressor/limiter; mute + volume (saved), smooth fades, AudioContext only created inside a user gesture, paused when the tab is hidden.
+ 
+ ## 3. Traffic (`world/traffic.ts`)
+diff --git a/CHANGES_V7.md b/CHANGES_V7.md
+new file mode 100644
+index 0000000..1feec18
+--- /dev/null
++++ b/CHANGES_V7.md
+@@ -0,0 +1,39 @@
++# V7 — Fast cruising, automatic horns, professional UI, 3D-first layout
++
++Base: V6 (`497ab04`). Bus model, 45 seats, passengers, driver, 360 degree camera, environments, curved road, booking, admin, auth, booking codes,
++API routes and the PostgreSQL / Drizzle backend are unchanged.
++
++## 1. Bus speed (`world/config.ts`, `world/traffic.ts`)
++Cause of the slow bus (found with `tests/sim/speed-and-horns.ts`, run against the V6 code): the free-road target was 20 m/s, the "town" and
++"jam zone" slow-downs were applied even when no vehicle was near, and the stop-and-go model let traffic crawl at ~6 km/h through every town
++(about one third of the route is congested). Whole-journey average of V6: **10-13 km/h**.
++* Cruise speed `BUS_SPEED` 20 -> **25 m/s (90 km/h)** = the original expressway speed of the pre-V5 scenes (V5 used a constant 20, the old per-scene speeds were 11-25).
++* Town density / jam slow-downs now scale with how much traffic is really around (`crowd` = nearest leader within 150 m); an empty road is driven at full speed.
++* Bus acceleration 1.15 -> 1.9 m/s2; braking authority of the car-following model unchanged (1.2 comfortable / up to 9 emergency).
++* Jam zones flow (15-45 km/h with gentle waves) instead of standing still; other traffic desired speeds raised so cars still overtake the bus and the bus overtakes trucks / coaches / CNGs earlier (gap < 75 m).
++* HUD shows the current speed (km/h).
++
++Measured with the headless simulation (1300 s, same seed), V6 -> V7:
++
++| | open road | congestion | 40 s after it clears | whole journey |
++|---|---|---|---|---|
++| V6 | 54-68 km/h | 5-6 km/h | 44-53 km/h | 10-13 km/h |
++| V7 | 78-86 km/h | 26-28 km/h | 56-61 km/h | 41-44 km/h |
++
++## 2. Automatic horns (no horn control)
++* Removed the Horn button, the **H** key and the audio state that went with them.
++* `traffic.ts` decides: the player's bus honks before overtaking, at slow vehicles / motorcycles / CNGs ahead, when a vehicle cuts in, and when stuck in a queue; other vehicles honk when overtaking the bus, in queues, trucks / coaches greet on the oncoming side, CNGs / bikes beep in busy streets. Probability and frequency rise with congestion, with cool-downs so horns never run continuously (max 2 at once).
++* Per-type patterns: trucks long deep 1-2 notes, coaches 1-2 notes, cars short, motorcycles 2 quick beeps, CNGs 2-3 beeps. `vehicleAudio.ts`: per-vehicle pitch offset, positional panner with distance roll-off, air-absorption low-pass and level scaling by distance.
++
++## 3. No emojis
++All emoji / emoji-like glyphs (seat-map gender marks, arrows, check marks, speaker, camera, weather, close and download icons) replaced by Lucide icons (`lucide-react`). The only remaining star is the painted vector star of the bus livery (`SATKHIRA GOVT COLLAGE * ACCOUNTING DEPARTMENT`), which is part of the 3D model.
++
++## 4. 3D-first layout (Booking / Explore)
++* One slim top row (back, camera menu, 3D/Map) and a second row with a single journey pill (place, speed, progress bar) and the seat availability counts. Everything else (next stop, traffic, sound, time of day, graphics) is in the pill's collapsible panel.
++* Bottom: a one-line hint, or a compact seat card (Preview / Book seat); in-seat: one toolbar row (prev, seat, next, camera, Book).
++* Location notification shortened to one line; stale notices from the landing hero are no longer replayed.
++* On a 390 x 844 phone the UI covers about 12 % of the screen (6 % on desktop); the rest is the 3D scene. Landing page copy shortened.
++
++## Tests
++* `npx tsx tests/sim/speed-and-horns.ts [rootDir]` — headless traffic simulation (speed in open road / congestion / recovery, horns per type).
++* `node tests/e2e/v7-ui.mjs` — Chromium: layouts, emoji scan of the rendered pages, no horn control, speed read-out, seat selection, booking dialog, admin login (needs `playwright`; set `PW_DIR`).
+diff --git a/README.md b/README.md
+index 396a173..a6ccef6 100644
+--- a/README.md
++++ b/README.md
+@@ -52,3 +52,6 @@ BASE=http://localhost:3000 ADMIN_USER=… ADMIN_PASS=… bash tests/api.sh
+ * The rate limiters are in-memory (per server instance).
+ * Backup of the original project: `public/Kuakata-Tour-Booking-Original-Backup-8213ac4.zip` (git: commit `8213ac4`).
+   To integrate into the original repo: `git checkout -b v4-codes-and-look-around`, unzip this project over the working tree, review `git diff`, commit.
++
++## V7 notes
++See `CHANGES_V7.md`. Horns are automatic (no horn button). Simulation test: `npx tsx tests/sim/speed-and-horns.ts`.
+diff --git a/package-lock.json b/package-lock.json
+index 78ced5a..88c198d 100644
+--- a/package-lock.json
++++ b/package-lock.json
+@@ -14,6 +14,7 @@
+         "clsx": "2.1.1",
+         "dotenv": "^17.3.1",
+         "drizzle-orm": "^0.45.2",
++        "lucide-react": "^1.91.0",
+         "next": "^16.4.6",
+         "pg": "^8.20.0",
+         "react": "19.2.6",
+@@ -2672,6 +2673,66 @@
+         "node": ">=14.0.0"
+       }
+     },
++    "node_modules/@tailwindcss/oxide-wasm32-wasi/node_modules/@emnapi/core": {
++      "version": "1.6.0",
++      "dev": true,
++      "inBundle": true,
++      "license": "MIT",
++      "optional": true,
++      "dependencies": {
++        "@emnapi/wasi-threads": "1.1.0",
++        "tslib": "^2.4.0"
++      }
++    },
++    "node_modules/@tailwindcss/oxide-wasm32-wasi/node_modules/@emnapi/runtime": {
++      "version": "1.6.0",
++      "dev": true,
++      "inBundle": true,
++      "license": "MIT",
++      "optional": true,
++      "dependencies": {
++        "tslib": "^2.4.0"
++      }
++    },
++    "node_modules/@tailwindcss/oxide-wasm32-wasi/node_modules/@emnapi/wasi-threads": {
++      "version": "1.1.0",
++      "dev": true,
++      "inBundle": true,
++      "license": "MIT",
++      "optional": true,
++      "dependencies": {
++        "tslib": "^2.4.0"
++      }
++    },
++    "node_modules/@tailwindcss/oxide-wasm32-wasi/node_modules/@napi-rs/wasm-runtime": {
++      "version": "1.0.7",
++      "dev": true,
++      "inBundle": true,
++      "license": "MIT",
++      "optional": true,
++      "dependencies": {
++        "@emnapi/core": "^1.5.0",
++        "@emnapi/runtime": "^1.5.0",
++        "@tybys/wasm-util": "^0.10.1"
++      }
++    },
++    "node_modules/@tailwindcss/oxide-wasm32-wasi/node_modules/@tybys/wasm-util": {
++      "version": "0.10.1",
++      "dev": true,
++      "inBundle": true,
++      "license": "MIT",
++      "optional": true,
++      "dependencies": {
++        "tslib": "^2.4.0"
++      }
++    },
++    "node_modules/@tailwindcss/oxide-wasm32-wasi/node_modules/tslib": {
++      "version": "2.8.1",
++      "dev": true,
++      "inBundle": true,
++      "license": "0BSD",
++      "optional": true
++    },
+     "node_modules/@tailwindcss/oxide-win32-arm64-msvc": {
+       "version": "4.1.17",
+       "resolved": "https://registry.npmjs.org/@tailwindcss/oxide-win32-arm64-msvc/-/oxide-win32-arm64-msvc-4.1.17.tgz",
+@@ -4375,6 +4436,21 @@
+         "yallist": "^3.0.2"
+       }
+     },
++    "node_modules/lucide-react": {
++      "version": "1.91.0",
++      "resolved": "https://registry.npmjs.org/lucide-react/-/lucide-react-1.91.0.tgz",
++      "integrity": "sha512-v8ouIvdloBZ/EMVvyCNvQ9wipkMRlo0XKEotm8cQdquuZOwfhUdh8WFSdCJpejPrFGC6Pjv2PbFajRVH8oZ7Ug==",
++      "license": "ISC",
++      "peerDependencies": {
++        "@types/react": "*",
++        "react": "^16.5.1 || ^17.0.0 || ^18.0.0 || ^19.0.0"
++      },
++      "peerDependenciesMeta": {
++        "@types/react": {
++          "optional": true
++        }
++      }
++    },
+     "node_modules/maath": {
+       "version": "0.10.8",
+       "resolved": "https://registry.npmjs.org/maath/-/maath-0.10.8.tgz",
+diff --git a/package.json b/package.json
+index 6395b47..f469c52 100644
+--- a/package.json
++++ b/package.json
+@@ -15,6 +15,7 @@
+     "clsx": "2.1.1",
+     "dotenv": "^17.3.1",
+     "drizzle-orm": "^0.45.2",
++    "lucide-react": "^1.91.0",
+     "next": "^16.4.6",
+     "pg": "^8.20.0",
+     "react": "19.2.6",
+diff --git a/src/components/AdminClient.tsx b/src/components/AdminClient.tsx
+index dc90f14..779a087 100644
+--- a/src/components/AdminClient.tsx
++++ b/src/components/AdminClient.tsx
+@@ -1,5 +1,7 @@
+ "use client";
+ 
++import { Download, Mars, Venus, X } from "lucide-react";
++
+ import { useCallback, useEffect, useMemo, useState } from "react";
+ import { buildLayout, DEFAULT_CONFIG, type BusConfig, type Gender } from "@/lib/layout";
+ import { api, downloadBookingsCsv } from "@/lib/adminApi";
+@@ -175,8 +177,8 @@ function Modal({ title, onClose, children }: { title: string; onClose: () => voi
+       <div className="sheet-in max-h-[92dvh] w-full max-w-md overflow-y-auto rounded-t-3xl border border-white/10 bg-ink-2 p-6 sm:rounded-3xl" onClick={(e) => e.stopPropagation()}>
+         <div className="mb-4 flex items-center justify-between">
+           <h2 className="font-display text-xl text-white">{title}</h2>
+-          <button className="btn btn-ghost btn-sm" onClick={onClose}>
+-            ✕
++          <button className="btn btn-ghost btn-sm" onClick={onClose} aria-label="Close">
++            <X className="h-4 w-4" aria-hidden />
+           </button>
+         </div>
+         {children}
+@@ -348,7 +350,7 @@ function BookingsTab({ data, reload, note }: { data: AdminData; reload: () => vo
+             + Manual reserve
+           </button>
+           <button className="btn btn-ghost" onClick={() => downloadBookingsCsv().catch(() => note("Export failed.", false))}>
+-            ⬇ Export CSV
++            <Download className="h-4 w-4" aria-hidden /> Export CSV
+           </button>
+         </div>
+       </div>
+@@ -380,7 +382,7 @@ function BookingsTab({ data, reload, note }: { data: AdminData; reload: () => vo
+               <tr key={b.id} className="border-b border-white/5 last:border-0 hover:bg-white/[0.03]">
+                 <td className="px-4 py-3 font-display text-lg text-gold">{b.seatLabel}</td>
+                 <td className="px-4 py-3 font-medium text-white">{b.passengerName}</td>
+-                <td className="px-4 py-3">{b.gender === "female" ? "♀ Female" : "♂ Male"}</td>
++                <td className="px-4 py-3"><span className="inline-flex items-center gap-1.5">{b.gender === "female" ? <Venus className="h-4 w-4 text-pink-300" aria-hidden /> : <Mars className="h-4 w-4 text-sky-300" aria-hidden />}{b.gender === "female" ? "Female" : "Male"}</span></td>
+                 <td className="px-4 py-3 text-slate-400">{b.phone ?? "—"}</td>
+                 <td className="px-4 py-3 font-mono text-xs text-slate-400">{b.code ?? "Manual"}</td>
+                 <td className="px-4 py-3 font-mono text-xs text-slate-400">{b.reference}</td>
+diff --git a/src/components/BookingExperience.tsx b/src/components/BookingExperience.tsx
+index a5df801..98b3922 100644
+--- a/src/components/BookingExperience.tsx
++++ b/src/components/BookingExperience.tsx
+@@ -2,9 +2,10 @@
+ 
+ import { dynamic, Link, useRouter } from "@/lib/nav";
+ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
++import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Box, Bus, ChevronLeft, ChevronRight, Eye, House, Map as MapIcon, MousePointerClick, ScanEye, Ticket, Undo2, Volume2, VolumeX, X, type LucideIcon } from "lucide-react";
+ import { JourneyAudio } from "@/lib/audio";
+ import { getVehicleAudio, useAudioUi } from "@/lib/vehicleAudio";
+-import { buildLayout, DEFAULT_CONFIG, type Gender, type SeatStatus } from "@/lib/layout";
++import { buildLayout, DEFAULT_CONFIG, STATUS_COLORS, type Gender, type SeatStatus } from "@/lib/layout";
+ import { useSeats } from "@/lib/useSeats";
+ import { hasWebGL } from "@/lib/webgl";
+ import { BookingModal } from "./BookingModal";
+@@ -20,21 +21,21 @@ const BusCanvas = dynamic(() => import("./three/BusCanvas"), { ssr: false });
+ const SCENERY = "journey" as const;
+ 
+ // Outside the bus (full-bus overview) camera angles — all reachable from the single "Camera View" menu.
+-const PRESETS: { id: PresetName; label: string; icon: string }[] = [
+-  { id: "default", label: "3D view", icon: "🧊" },
+-  { id: "top", label: "Top", icon: "⬆️" },
+-  { id: "left", label: "Left", icon: "⬅️" },
+-  { id: "right", label: "Right", icon: "➡️" },
+-  { id: "front", label: "Front", icon: "🚌" },
+-  { id: "rear", label: "Rear", icon: "🔙" },
++const PRESETS: { id: PresetName; label: string; icon: LucideIcon }[] = [
++  { id: "default", label: "3D view", icon: Box },
++  { id: "top", label: "Top", icon: ArrowUp },
++  { id: "left", label: "Left", icon: ArrowLeft },
++  { id: "right", label: "Right", icon: ArrowRight },
++  { id: "front", label: "Front", icon: Bus },
++  { id: "rear", label: "Rear", icon: ArrowDown },
+ ];
+ 
+ // Seat (first-person) camera angles — same single menu while experiencing a seat.
+-const VIEWS: { id: ViewName; label: string; icon: string }[] = [
+-  { id: "front", label: "Front", icon: "👀" },
+-  { id: "left", label: "Left window", icon: "◀️" },
+-  { id: "right", label: "Right window", icon: "▶️" },
+-  { id: "interior", label: "Look back", icon: "🔙" },
++const VIEWS: { id: ViewName; label: string; icon: LucideIcon }[] = [
++  { id: "front", label: "Front", icon: ScanEye },
++  { id: "left", label: "Left window", icon: ArrowLeft },
++  { id: "right", label: "Right window", icon: ArrowRight },
++  { id: "interior", label: "Look back", icon: Undo2 },
+ ];
+ 
+ const NO_GENDERS: Record<string, Gender> = {};
+@@ -184,12 +185,11 @@ export function BookingExperience() {
+           {ready && <JourneyHud />}
+         </div>
+       ) : (
+-        <div className="absolute inset-0 overflow-y-auto bg-gradient-to-b from-ink-2 to-ink px-4 pb-80 pt-28">
+-          {!webgl && (
+-            <p className="mx-auto mb-5 max-w-md rounded-xl border border-gold/30 bg-gold/10 p-3 text-center text-xs text-gold-soft">
+-              3D graphics are not available on this device, so here is the 2D seat map. Booking works exactly the same.
+-            </p>
+-          )}
++        <div className="absolute inset-0 overflow-y-auto bg-gradient-to-b from-ink-2 to-ink px-4 pb-52 pt-[4.5rem] sm:pt-24">
++          {!webgl && <p className="mx-auto mb-4 max-w-md rounded-lg border border-white/10 bg-white/5 p-2.5 text-center text-xs text-slate-300">3D is not available on this device. Showing the 2D seat map.</p>}
++          <div className="mx-auto mb-3 w-fit">
++            <Legend />
++          </div>
+           <SeatMap2D config={config} booked={booked ?? []} genders={genders} selected={selected} onPick={onPick} />
+         </div>
+       )}
+@@ -198,74 +198,83 @@ export function BookingExperience() {
+       <div className="pointer-events-none absolute inset-x-0 top-0 z-20 p-3 pt-[max(0.75rem,env(safe-area-inset-top))] sm:p-5">
+         <div className="flex items-start justify-between gap-2">
+           {inSeat ? (
+-            <button onClick={exitSeat} className="pointer-events-auto btn btn-gold">
+-              <span aria-hidden>←</span> Back to full bus
++            <button onClick={exitSeat} className="pointer-events-auto btn btn-gold !min-h-11 !px-4" aria-label="Back to full bus">
++              <ArrowLeft className="h-4 w-4" aria-hidden />
++              <span>Back</span>
+             </button>
+           ) : (
+-            <Link href="/" className="pointer-events-auto glass inline-flex min-h-11 items-center gap-2 rounded-full px-4 text-sm font-semibold text-white">
+-              <span aria-hidden>←</span>
+-              <span className="font-display tracking-[0.14em]">KUAKATA 2026</span>
++            <Link href="/" aria-label="Back to home" className="pointer-events-auto glass inline-flex h-11 items-center gap-2 rounded-full px-3.5 text-sm font-semibold text-white sm:px-4">
++              <ArrowLeft className="h-[18px] w-[18px]" aria-hidden />
++              <span className="hidden font-display tracking-[0.14em] sm:inline">KUAKATA 2026</span>
+             </Link>
+           )}
+           <div className="pointer-events-auto flex items-center gap-2">
+-            <div className="glass hidden items-center gap-3 rounded-full px-4 py-2.5 text-xs font-semibold sm:flex">
+-              <span className="text-[#5fd99a]">● {free} free</span>
+-              <span className="text-[#ff8a8a]">● {Math.max(0, total - free)} booked</span>
+-            </div>
+             {inSeat ? (
+-              <button onClick={toggleMute} className="btn btn-ghost glass" aria-pressed={muted} aria-label={muted ? "Unmute sound" : "Mute sound"}>
+-                {muted ? "🔇 Muted" : "🔊 Sound"}
++              <button onClick={toggleMute} className="glass grid h-11 w-11 place-items-center rounded-full text-white" aria-pressed={muted} aria-label={muted ? "Unmute sound" : "Mute sound"}>
++                {muted ? <VolumeX className="h-[18px] w-[18px]" aria-hidden /> : <Volume2 className="h-[18px] w-[18px]" aria-hidden />}
+               </button>
+             ) : (
+-              webgl && (
+-                <div className="glass flex rounded-full p-1">
+-                  {(["3d", "map"] as const).map((m) => (
+-                    <button
+-                      key={m}
+-                      onClick={() => setViewMode(m)}
+-                      className={`rounded-full px-4 py-2 text-xs font-bold uppercase tracking-wider transition ${viewMode === m ? "bg-gold text-[#1a1405]" : "text-slate-300"}`}
+-                    >
+-                      {m === "3d" ? "3D" : "Map"}
+-                    </button>
+-                  ))}
+-                </div>
+-              )
++              <>
++                {showCanvas && (
++                  <ViewMenu
++                    options={PRESETS}
++                    active={preset.name}
++                    onSelect={(id) => setPreset((c) => ({ name: id, n: c.n + 1 }))}
++                    toggles={[
++                      {
++                        id: "roof",
++                        icon: ghost ? House : Eye,
++                        label: ghost ? "Roof: make solid" : "Roof: make see-through",
++                        checked: ghost,
++                        onToggle: () => setGhost((g) => !g),
++                      },
++                    ]}
++                    align="right"
++                  />
++                )}
++                {webgl && (
++                  <div className="glass flex h-11 items-center rounded-full p-1" role="group" aria-label="View mode">
++                    {(["3d", "map"] as const).map((m) => (
++                      <button
++                        key={m}
++                        onClick={() => setViewMode(m)}
++                        aria-pressed={viewMode === m}
++                        aria-label={m === "3d" ? "3D view" : "Seat map"}
++                        className={`inline-flex h-9 items-center gap-1.5 rounded-full px-3 text-xs font-semibold transition ${viewMode === m ? "bg-gold text-[#1a1405]" : "text-slate-300"}`}
++                      >
++                        {m === "3d" ? <Box className="h-4 w-4" aria-hidden /> : <MapIcon className="h-4 w-4" aria-hidden />}
++                        <span className="hidden sm:inline">{m === "3d" ? "3D" : "Map"}</span>
++                      </button>
++                    ))}
++                  </div>
++                )}
++              </>
+             )}
+           </div>
+         </div>
+-
+-        {!inSeat && (
+-          <div className="mt-3 space-y-2">
+-            {showCanvas && (
+-              <div className="pointer-events-auto">
+-                <ViewMenu
+-                  options={PRESETS}
+-                  active={preset.name}
+-                  onSelect={(id) => setPreset((c) => ({ name: id, n: c.n + 1 }))}
+-                  toggles={[
+-                    {
+-                      id: "roof",
+-                      icon: ghost ? "🏠" : "🔍",
+-                      label: ghost ? "Roof: make solid" : "Roof: make see-through",
+-                      checked: ghost,
+-                      onToggle: () => setGhost((g) => !g),
+-                    },
+-                  ]}
+-                />
+-              </div>
+-            )}
+-            <div className="glass pointer-events-auto inline-block rounded-2xl px-3 py-2">
+-              <Legend />
+-            </div>
+-          </div>
+-        )}
+       </div>
+ 
++      {/* availability (always visible, compact) */}
++      {!inSeat && showCanvas && (
++        <div className="glass pointer-events-none absolute right-3 top-[3.75rem] z-20 flex h-10 items-center gap-3 rounded-full px-3.5 text-xs font-semibold sm:right-5 sm:top-[4.75rem]" aria-label={`${free} seats available, ${Math.max(0, total - free)} booked`}>
++          <span className="inline-flex items-center gap-1.5 text-white">
++            <span className="h-2.5 w-2.5 rounded-[3px]" style={{ background: STATUS_COLORS.available }} />
++            {free}
++            <span className="hidden font-medium text-slate-400 sm:inline">available</span>
++          </span>
++          <span className="inline-flex items-center gap-1.5 text-white">
++            <span className="h-2.5 w-2.5 rounded-[3px]" style={{ background: STATUS_COLORS.booked }} />
++            {Math.max(0, total - free)}
++            <span className="hidden font-medium text-slate-400 sm:inline">booked</span>
++          </span>
++        </div>
++      )}
++
+       {/* ------------------------------ toast ------------------------------ */}
+       {toast && (
+         <div
+           role="status"
+-          className={`sheet-in pointer-events-none absolute left-1/2 top-[7.5rem] z-40 w-[min(92vw,26rem)] -translate-x-1/2 rounded-2xl border px-4 py-3 text-center text-sm font-medium shadow-2xl backdrop-blur ${toast.tone === "error" ? "border-red-400/50 bg-red-950/80 text-red-100" : "border-white/20 bg-ink-2/90 text-white"}`}
++          className={`sheet-in pointer-events-none absolute left-1/2 top-[6.6rem] z-40 w-[min(92vw,24rem)] -translate-x-1/2 rounded-xl border px-4 py-2.5 text-center text-sm font-medium shadow-xl backdrop-blur sm:top-[7.4rem] ${toast.tone === "error" ? "border-red-400/40 bg-red-950/85 text-red-100" : "border-white/15 bg-ink-2/90 text-white"}`}
+         >
+           {toast.msg}
+         </div>
+@@ -273,76 +282,58 @@ export function BookingExperience() {
+ 
+       {/* ------------------------------ bottom panel ------------------------------ */}
+       <div className="pointer-events-none absolute inset-x-0 bottom-0 z-20 p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:p-5">
+-        <div className="mx-auto max-w-xl md:mx-0 md:ml-auto">
++        <div className="mx-auto max-w-xl md:mx-0 md:ml-auto md:max-w-md">
+           {!inSeat && !seat && (
+-            <div className="glass sheet-in pointer-events-auto rounded-3xl px-5 py-4 text-center">
+-              <p className="text-sm font-semibold text-white">Tap a green seat to select it</p>
+-              <p className="mt-1 text-xs text-slate-400">
+-                {showCanvas ? "Drag to rotate · pinch or scroll to zoom · red seats are already taken" : "Red seats are already taken"}
++            <div className="flex justify-center md:justify-end">
++              <p className="glass pointer-events-none inline-flex h-10 items-center gap-2 rounded-full px-4 text-xs font-semibold text-slate-200">
++                <MousePointerClick className="h-4 w-4 text-gold-soft" aria-hidden />
++                Select a green seat
+               </p>
+             </div>
+           )}
+ 
+           {!inSeat && seat && (
+-            <div key={seat.label} className="glass sheet-in pointer-events-auto rounded-3xl p-5">
+-              <div className="flex items-start justify-between gap-3">
+-                <div>
+-                  <p className="text-[11px] font-semibold uppercase tracking-[0.22em] text-slate-400">Selected seat</p>
+-                  <h2 className="font-display text-4xl leading-none text-white">
+-                    {seat.label}
+-                    <span className="ml-3 align-middle rounded-full bg-seat-free/20 px-2.5 py-1 font-sans text-[11px] font-bold uppercase tracking-wider text-[#5fd99a]">
+-                      Available
+-                    </span>
+-                  </h2>
+-                  <p className="mt-2 text-sm text-slate-300">{seat.description}</p>
++            <div key={seat.label} className="glass sheet-in pointer-events-auto rounded-2xl p-3 shadow-xl sm:p-4">
++              <div className="flex items-center gap-3">
++                <div className="grid h-12 w-12 shrink-0 place-items-center rounded-xl bg-seat-selected/20 font-display text-xl font-semibold text-white ring-1 ring-seat-selected/50">{seat.label}</div>
++                <div className="min-w-0 flex-1">
++                  <p className="truncate text-sm font-semibold capitalize text-white">{seat.short}</p>
++                  <p className="text-xs font-medium text-[#5fd99a]">Available</p>
+                 </div>
+-                <button className="btn btn-ghost btn-sm" onClick={() => setSelected(null)} aria-label="Clear selection">
+-                  ✕
++                <button className="grid h-9 w-9 shrink-0 place-items-center rounded-full text-slate-300 hover:bg-white/10" onClick={() => setSelected(null)} aria-label="Clear selection">
++                  <X className="h-4 w-4" aria-hidden />
+                 </button>
+               </div>
+-              <div className="mt-4 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+-                {webgl ? (
+-                  <button className="btn btn-blue" onClick={experience}>
+-                    👁 Experience This Seat
++              <div className={`mt-3 grid gap-2 ${webgl ? "grid-cols-2" : "grid-cols-1"}`}>
++                {webgl && (
++                  <button className="btn btn-ghost" onClick={experience}>
++                    <Eye className="h-4 w-4" aria-hidden /> Preview
+                   </button>
+-                ) : (
+-                  <p className="self-center text-xs text-slate-400">Seat preview needs 3D graphics.</p>
+                 )}
+                 <button className="btn btn-gold" onClick={() => setBooking(true)}>
+-                  Confirm Booking
++                  <Ticket className="h-4 w-4" aria-hidden /> Book seat
+                 </button>
+               </div>
+             </div>
+           )}
+ 
+           {inSeat && seat && (
+-            <div className="glass sheet-in pointer-events-auto space-y-3 rounded-3xl p-4 sm:p-5">
+-              <div className="flex items-center justify-between gap-3">
+-                <div className="min-w-0">
+-                  <p className="truncate text-[11px] font-semibold uppercase tracking-[0.2em] text-slate-400">Seat {seat.label} · {seat.short}</p>
+-                  <p className="text-xs text-slate-500">Drag to look around · pinch or scroll to zoom</p>
+-                </div>
+-              </div>
+-
+-              <div className="flex items-center gap-2" role="group" aria-label="Change seat">
+-                <button className="btn btn-ghost btn-sm min-w-24" onClick={() => navigate(-1)} disabled={navIndex <= 0} aria-label="Previous seat">
+-                  ‹ Prev
+-                </button>
+-                <p className="min-w-0 flex-1 text-center text-xs font-semibold text-slate-300">
+-                  <span className="font-display text-lg text-white">{seat.label}</span>
+-                  <span className="ml-2 text-slate-400">
+-                    {navIndex + 1} / {navSeats.length}
+-                  </span>
++            <div className="glass sheet-in pointer-events-auto flex items-center gap-2 rounded-2xl p-2 shadow-xl sm:p-2.5">
++              <button className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-white/5 text-white transition hover:bg-white/10 disabled:opacity-40" onClick={() => navigate(-1)} disabled={navIndex <= 0} aria-label="Previous seat">
++                <ChevronLeft className="h-5 w-5" aria-hidden />
++              </button>
++              <div className="min-w-0 flex-1 text-center leading-tight">
++                <p className="font-display text-lg text-white">{seat.label}</p>
++                <p className="text-[11px] tabular-nums text-slate-400">
++                  {navIndex + 1} / {navSeats.length}
+                 </p>
+-                <button className="btn btn-ghost btn-sm min-w-24" onClick={() => navigate(1)} disabled={navIndex < 0 || navIndex >= navSeats.length - 1} aria-label="Next seat">
+-                  Next ›
+-                </button>
+               </div>
+-
+-              <ViewMenu options={VIEWS} active={view.name} onSelect={(id) => setView((c) => ({ name: id, n: c.n + 1 }))} placement="up" />
+-
+-              <button className="btn btn-gold w-full py-3.5" onClick={() => setBooking(true)}>
+-                Book Seat
++              <button className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-white/5 text-white transition hover:bg-white/10 disabled:opacity-40" onClick={() => navigate(1)} disabled={navIndex < 0 || navIndex >= navSeats.length - 1} aria-label="Next seat">
++                <ChevronRight className="h-5 w-5" aria-hidden />
++              </button>
++              <ViewMenu options={VIEWS} active={view.name} onSelect={(id) => setView((c) => ({ name: id, n: c.n + 1 }))} placement="up" compact />
++              <button className="btn btn-gold !min-h-11 shrink-0 !px-4" onClick={() => setBooking(true)}>
++                <Ticket className="h-4 w-4" aria-hidden /> Book
+               </button>
+             </div>
+           )}
+diff --git a/src/components/BookingModal.tsx b/src/components/BookingModal.tsx
+index ed8cb1c..8c91abc 100644
+--- a/src/components/BookingModal.tsx
++++ b/src/components/BookingModal.tsx
+@@ -1,5 +1,7 @@
+ "use client";
+ 
++import { X } from "lucide-react";
++
+ import { useEffect, useRef, useState } from "react";
+ import { type Gender, type SeatDef } from "@/lib/layout";
+ import { GenderPicker } from "./GenderPicker";
+@@ -88,7 +90,7 @@ export function BookingModal({
+             <p className="mt-0.5 text-xs text-slate-400">{seat.description}</p>
+           </div>
+           <button type="button" onClick={onClose} disabled={busy} className="btn btn-ghost btn-sm" aria-label="Close">
+-            ✕
++            <X className="h-4 w-4" aria-hidden />
+           </button>
+         </div>
+ 
+diff --git a/src/components/GenderPicker.tsx b/src/components/GenderPicker.tsx
+index 1726213..39dd7e8 100644
+--- a/src/components/GenderPicker.tsx
++++ b/src/components/GenderPicker.tsx
+@@ -1,8 +1,9 @@
++import { Mars, Venus } from "lucide-react";
+ import type { Gender } from "@/lib/layout";
+ 
+-const OPTIONS: { id: Gender; label: string; icon: string }[] = [
+-  { id: "male", label: "Male", icon: "♂" },
+-  { id: "female", label: "Female", icon: "♀" },
++const OPTIONS: { id: Gender; label: string; Icon: typeof Mars }[] = [
++  { id: "male", label: "Male", Icon: Mars },
++  { id: "female", label: "Female", Icon: Venus },
+ ];
+ 
+ /** Two-option passenger gender selector. Nothing is pre-selected: the passenger must choose. */
+@@ -38,9 +39,7 @@ export function GenderPicker({
+                   : "border-white/10 bg-white/5 text-slate-300 hover:bg-white/10"
+               }`}
+             >
+-              <span aria-hidden className="text-lg leading-none">
+-                {o.icon}
+-              </span>
++              <o.Icon className="h-4 w-4" aria-hidden />
+               {o.label}
+             </button>
+           );
+diff --git a/src/components/JourneyHud.tsx b/src/components/JourneyHud.tsx
+index 3339725..4760a9f 100644
+--- a/src/components/JourneyHud.tsx
++++ b/src/components/JourneyHud.tsx
+@@ -1,18 +1,19 @@
+ "use client";
+ 
+-import { useEffect, useState } from "react";
+-import { ENV_LABEL, type QualitySetting } from "./three/world/config";
++import { useEffect, useRef, useState } from "react";
++import { Building2, ChevronDown, Clock, CloudMoon, CloudSun, House, Moon, Route, Sun, Sunset, TreePalm, Volume2, VolumeX, Waves, type LucideIcon } from "lucide-react";
++import { ENV_LABEL, type EnvId, type QualitySetting } from "./three/world/config";
+ import { RIVERS, STATIONS } from "./three/world/route";
+ import { journey, useJourney, type Notice, type TodMode } from "./three/world/store";
+ import { getVehicleAudio, useAudioUi } from "@/lib/vehicleAudio";
+ 
+-const TOD: { id: TodMode; label: string; icon: string }[] = [
+-  { id: "auto", label: "Auto", icon: "⏱" },
+-  { id: "day", label: "Day", icon: "☀️" },
+-  { id: "afternoon", label: "Afternoon", icon: "🌤" },
+-  { id: "sunset", label: "Sunset", icon: "🌇" },
+-  { id: "evening", label: "Evening", icon: "🌆" },
+-  { id: "night", label: "Night", icon: "🌙" },
++const TOD: { id: TodMode; label: string; Icon: LucideIcon }[] = [
++  { id: "auto", label: "Auto", Icon: Clock },
++  { id: "day", label: "Day", Icon: Sun },
++  { id: "afternoon", label: "Afternoon", Icon: CloudSun },
++  { id: "sunset", label: "Sunset", Icon: Sunset },
++  { id: "evening", label: "Evening", Icon: CloudMoon },
++  { id: "night", label: "Night", Icon: Moon },
+ ];
+ 
+ const QUALITY: { id: QualitySetting; label: string }[] = [
+@@ -22,19 +23,23 @@ const QUALITY: { id: QualitySetting; label: string }[] = [
+   { id: "high", label: "High" },
+ ];
+ 
+-const ENV_ICON = { city: "🏙", suburb: "🏘", highway: "🛣", river: "🌉", coast: "🌴" } as const;
++const ENV_ICON: Record<EnvId, LucideIcon> = { city: Building2, suburb: House, highway: Route, river: Waves, coast: TreePalm };
+ 
+-/** Elegant "NOW ENTERING KHULNA" banner — fires exactly when the bus passes the entry sign of a place / bridge. */
++const BN_FONT = '"Noto Sans Bengali", "Nirmala UI", sans-serif';
++
++/** Compact "Now entering Khulna" banner — fires exactly when the bus passes the entry sign of a place / bridge. */
+ function NoticeBanner({ notice }: { notice: Notice | null }) {
+   const [shown, setShown] = useState<Notice | null>(null);
+   const [out, setOut] = useState(false);
++  // the store is global: ignore a notice that was already there when this screen opened (e.g. left over from the landing-page hero)
++  const stale = useRef(notice?.n ?? 0);
+   useEffect(() => {
+-    if (!notice) return;
++    if (!notice || notice.n === stale.current) return;
+     // eslint-disable-next-line react-hooks/set-state-in-effect
+     setShown(notice);
+     setOut(false);
+-    const a = setTimeout(() => setOut(true), 4800);
+-    const b = setTimeout(() => setShown((s) => (s && s.n === notice.n ? null : s)), 5500);
++    const a = setTimeout(() => setOut(true), 4200);
++    const b = setTimeout(() => setShown((s) => (s && s.n === notice.n ? null : s)), 4900);
+     return () => {
+       clearTimeout(a);
+       clearTimeout(b);
+@@ -44,76 +49,41 @@ function NoticeBanner({ notice }: { notice: Notice | null }) {
+   let lead = "";
+   let en = "";
+   let bn = "";
+-  let sub = "";
+   if (shown.kind === "enter") {
+     const st = STATIONS[shown.i];
+-    lead = st.district ? "WELCOME TO" : "NOW ENTERING";
++    lead = st.district ? "Welcome to" : "Now entering";
+     en = st.en;
+     bn = st.bn;
+-    sub = st.sub;
+   } else if (shown.kind === "bridge") {
+     const r = RIVERS[shown.i];
+-    lead = "NOW CROSSING";
++    lead = "Now crossing";
+     en = r.bridgeEn;
+     bn = r.bridgeBn;
+-    sub = `${r.en} · ${r.bn}`;
+   } else {
+-    lead = "THE ROUTE REPEATS FROM";
++    lead = "Route restarts at";
+     en = STATIONS[0].en;
+     bn = STATIONS[0].bn;
+-    sub = "Scenic loop · Satkhira → Kuakata";
+   }
+   return (
+-    <div className="pointer-events-none absolute inset-x-0 top-[4.3rem] z-30 flex justify-center px-4 sm:top-[5.2rem]" role="status" aria-live="polite">
++    <div className="pointer-events-none absolute inset-x-0 top-[6.6rem] z-30 flex justify-center px-4 sm:top-[7.4rem]" role="status" aria-live="polite">
+       <div
+         key={shown.n}
+-        className={`glass min-w-[14rem] max-w-[60vw] rounded-2xl border border-gold/40 px-5 py-2 sm:max-w-[92vw] text-center shadow-2xl transition-all duration-700 ${out ? "-translate-y-3 opacity-0" : "sheet-in opacity-100"}`}
++        className={`glass flex max-w-[92vw] items-baseline gap-2.5 rounded-xl px-4 py-2 shadow-lg transition-all duration-700 ${out ? "-translate-y-2 opacity-0" : "sheet-in opacity-100"}`}
+       >
+-        <p className="text-[10px] font-bold uppercase tracking-[0.32em] text-gold-soft">{lead}</p>
+-        <p className="mt-0.5 text-2xl font-extrabold uppercase leading-tight tracking-wide text-white sm:text-3xl">{en}</p>
+-        <p lang="bn" className="text-xl font-bold leading-snug text-gold" style={{ fontFamily: '"Noto Sans Bengali", "Nirmala UI", sans-serif' }}>
++        <span className="text-[10px] font-semibold uppercase tracking-[0.2em] text-slate-300">{lead}</span>
++        <span className="truncate text-base font-semibold text-white sm:text-lg">{en}</span>
++        <span lang="bn" className="truncate text-sm font-semibold text-gold-soft sm:text-base" style={{ fontFamily: BN_FONT }}>
+           {bn}
+-        </p>
+-        <p className="mt-0.5 text-[11px] text-slate-300">{sub}</p>
++        </span>
+       </div>
+     </div>
+   );
+ }
+ 
+-/** Round horn button: hold to sound the air horn (also the H key). Pointer events stop here so the camera is never dragged. */
+-function HornButton() {
+-  const a = useAudioUi();
+-  const au = getVehicleAudio();
+-  return (
+-    <button
+-      type="button"
+-      aria-label="Sound the bus horn (hold)"
+-      aria-pressed={a.horn}
+-      onPointerDown={(e) => {
+-        e.stopPropagation();
+-        e.currentTarget.setPointerCapture?.(e.pointerId);
+-        au.hornDown();
+-      }}
+-      onPointerUp={(e) => {
+-        e.stopPropagation();
+-        au.hornUp();
+-      }}
+-      onPointerCancel={() => au.hornUp()}
+-      onLostPointerCapture={() => au.hornUp()}
+-      onContextMenu={(e) => e.preventDefault()}
+-      style={{ touchAction: "none", WebkitTouchCallout: "none", userSelect: "none" }}
+-      className={`glass pointer-events-auto flex h-14 w-14 select-none flex-col items-center justify-center rounded-full text-white transition active:scale-95 sm:h-16 sm:w-16 ${a.horn ? "bg-gold/90 text-[#1a1405]" : ""}`}
+-    >
+-      <svg viewBox="0 0 24 24" className="h-6 w-6" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+-        <path d="M3 9v6h3l7 4V5L6 9H3z" fill="currentColor" fillOpacity={0.25} />
+-        <path d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12" />
+-      </svg>
+-      <span className="mt-0.5 text-[9px] font-bold uppercase tracking-widest">Horn</span>
+-    </button>
+-  );
+-}
+-
+-/** Compact journey read-out (place, next town, route progress, traffic) with an expandable sound / time-of-day / graphics panel. */
++/**
++ * Compact journey read-out (one small pill: place, speed, progress) that expands into a panel with the next stop,
++ * sound, time of day and graphics. Everything secondary lives in that collapsed panel so the 3D view stays clear.
++ */
+ export function JourneyHud() {
+   const s = useJourney();
+   const au = useAudioUi();
+@@ -121,67 +91,86 @@ export function JourneyHud() {
+   const p = s.place;
+   const here = p.cur >= 0 ? STATIONS[p.cur] : null;
+   const next = p.next >= 0 ? STATIONS[p.next] : null;
+-  const traffic = s.jam > 0.65 ? "Heavy traffic" : s.jam > 0.3 ? "Slow traffic" : "";
++  const traffic = s.jam > 0.65 ? "Heavy traffic" : s.jam > 0.3 ? "Slow traffic" : "Clear road";
++  const EnvIcon = ENV_ICON[s.env];
+   return (
+     <>
+       <NoticeBanner notice={s.notice} />
+-      <div className="pointer-events-none absolute right-3 top-[4.6rem] z-20 flex flex-col items-end gap-2 sm:right-5 sm:top-[5.2rem]">
++      <div className="pointer-events-none absolute left-3 top-[3.75rem] z-20 flex max-w-[calc(100vw-1.5rem)] flex-col items-start gap-2 sm:left-5 sm:top-[4.75rem]">
+         <button
+           type="button"
+           onClick={() => setOpen((o) => !o)}
+           aria-expanded={open}
+-          aria-label="Journey settings: sound, time of day and graphics quality"
+-          className="glass pointer-events-auto flex min-h-10 items-center gap-2 rounded-full px-3.5 py-2 text-xs font-semibold text-white"
++          aria-label="Journey details and settings"
++          className="glass pointer-events-auto relative flex h-10 max-w-full items-center gap-2 overflow-hidden rounded-full pl-3 pr-3 text-xs font-semibold text-white"
+         >
+-          <span aria-hidden>{ENV_ICON[s.env]}</span>
+-          <span className="max-w-[9.5rem] truncate sm:max-w-none">{here ? here.en : "Satkhira"}</span>
+-          {p.road && <span className="rounded bg-[#12508f] px-1.5 py-0.5 text-[10px] font-bold tracking-wide">{p.road}</span>}
+-          <span className="text-slate-400" aria-hidden>
+-            ·
++          <EnvIcon className="h-4 w-4 shrink-0 text-gold-soft" aria-hidden />
++          <span className="max-w-[7.5rem] truncate sm:max-w-[12rem]">{here ? here.en : "Satkhira"}</span>
++          {p.road && <span className="hidden rounded bg-[#12508f] px-1.5 py-0.5 text-[10px] font-bold tracking-wide sm:inline">{p.road}</span>}
++          <span className="tabular-nums text-slate-300" aria-label="Speed" data-testid="speed">
++            {s.kmh} <span className="text-[10px] text-slate-400">km/h</span>
+           </span>
+-          <span className="tabular-nums text-slate-200">{s.clock}</span>
+-          <span aria-hidden className="text-slate-400">
+-            {open ? "▴" : "▾"}
++          <ChevronDown className={`h-3.5 w-3.5 shrink-0 text-slate-400 transition-transform ${open ? "rotate-180" : ""}`} aria-hidden />
++          <span
++            className="absolute inset-x-0 bottom-0 h-[2px] bg-white/10"
++            role="progressbar"
++            aria-label="Journey progress"
++            aria-valuemin={0}
++            aria-valuemax={100}
++            aria-valuenow={Math.round(p.progress * 100)}
++          >
++            <span className="absolute inset-y-0 left-0 bg-gold" style={{ width: `${p.progress * 100}%` }} />
+           </span>
+         </button>
+ 
+-        <div className="glass pointer-events-none w-[min(72vw,15rem)] rounded-2xl px-3 py-2 text-white">
+-          <div className="flex items-center justify-between gap-2 text-[10px] font-bold uppercase tracking-[0.14em] text-slate-300">
+-            <span>Satkhira</span>
+-            <span>Kuakata</span>
+-          </div>
+-          <div className="relative mt-1 h-1.5 rounded-full bg-white/15" role="progressbar" aria-label="Journey progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(p.progress * 100)}>
+-            <div className="absolute inset-y-0 left-0 rounded-full bg-gold" style={{ width: `${p.progress * 100}%` }} />
+-            {STATIONS.map((st, i) => (
+-              <span key={st.id} className={`absolute top-1/2 h-2 w-2 -translate-x-1/2 -translate-y-1/2 rounded-full ${i <= p.cur ? "bg-gold" : "bg-white/40"}`} style={{ left: `${Math.min(100, Math.max(0, ((st.c - STATIONS[0].enter) / (STATIONS[STATIONS.length - 1].c - STATIONS[0].enter)) * 100))}%` }} />
+-            ))}
+-          </div>
+-          <p className="mt-1.5 truncate text-[11px] text-slate-200">
+-            {next ? (
+-              <>
+-                Next: <span className="font-semibold text-white">{next.en}</span> <span lang="bn" style={{ fontFamily: '"Noto Sans Bengali", sans-serif' }}>{next.bn}</span>
+-              </>
+-            ) : (
+-              <span className="font-semibold text-gold-soft">Kuakata Sea Beach</span>
+-            )}
+-          </p>
+-          {(traffic || p.bridge >= 0) && (
+-            <p className="mt-0.5 truncate text-[10px] font-semibold text-amber-300">{p.bridge >= 0 ? `On ${RIVERS[p.bridge].bridgeEn}` : traffic}</p>
+-          )}
+-        </div>
+-
+         {open && (
+-          <div className="glass sheet-in pointer-events-auto w-[min(88vw,19rem)] space-y-3 rounded-2xl p-3.5 text-white">
++          <div className="glass sheet-in pointer-events-auto w-[min(88vw,19rem)] space-y-3 rounded-2xl p-3.5 text-white shadow-xl">
++            <div className="space-y-1 text-xs">
++              <div className="flex items-center justify-between gap-2">
++                <span className="text-slate-400">Next stop</span>
++                <span className="truncate font-semibold">
++                  {next ? (
++                    <>
++                      {next.en}{" "}
++                      <span lang="bn" className="text-gold-soft" style={{ fontFamily: BN_FONT }}>
++                        {next.bn}
++                      </span>
++                    </>
++                  ) : (
++                    "Kuakata Sea Beach"
++                  )}
++                </span>
++              </div>
++              <div className="flex items-center justify-between gap-2">
++                <span className="text-slate-400">Road</span>
++                <span className="font-semibold">
++                  {p.bridge >= 0 ? RIVERS[p.bridge].bridgeEn : ENV_LABEL[s.env]}
++                  {p.road ? ` · ${p.road}` : ""}
++                </span>
++              </div>
++              <div className="flex items-center justify-between gap-2">
++                <span className="text-slate-400">Traffic</span>
++                <span className={`font-semibold ${s.jam > 0.3 ? "text-amber-300" : "text-emerald-300"}`}>{traffic}</span>
++              </div>
++              <div className="flex items-center justify-between gap-2">
++                <span className="text-slate-400">Time</span>
++                <span className="font-semibold tabular-nums">
++                  {s.clock} · {s.period}
++                </span>
++              </div>
++            </div>
++
+             <div>
+-              <p className="mb-1.5 text-[10px] font-bold uppercase tracking-[0.2em] text-slate-400">Sound</p>
++              <p className="mb-1.5 text-[10px] font-semibold uppercase tracking-[0.18em] text-slate-400">Sound</p>
+               <div className="flex items-center gap-2">
+                 <button
+                   type="button"
+                   onClick={() => getVehicleAudio().toggleMute()}
+                   aria-pressed={au.muted}
+-                  className={`rounded-xl px-3 py-2 text-[11px] font-semibold transition ${au.muted ? "bg-gold text-[#1a1405]" : "bg-white/5 text-slate-200 hover:bg-white/10"}`}
++                  aria-label={au.muted ? "Unmute" : "Mute"}
++                  className={`grid h-9 w-9 shrink-0 place-items-center rounded-lg transition ${au.muted ? "bg-gold text-[#1a1405]" : "bg-white/5 text-slate-200 hover:bg-white/10"}`}
+                 >
+-                  {au.muted ? "🔇 Muted" : "🔊 On"}
++                  {au.muted ? <VolumeX className="h-4 w-4" aria-hidden /> : <Volume2 className="h-4 w-4" aria-hidden />}
+                 </button>
+                 <input
+                   type="range"
+@@ -193,10 +182,10 @@ export function JourneyHud() {
+                   className="h-2 flex-1 accent-[#e3b95a]"
+                 />
+               </div>
+-              <p className="mt-1 text-[10px] text-slate-400">Engine, road, passing traffic and horns. Hold the Horn button (or the H key) to sound the horn.</p>
+             </div>
++
+             <div>
+-              <p className="mb-1.5 text-[10px] font-bold uppercase tracking-[0.2em] text-slate-400">Time of day</p>
++              <p className="mb-1.5 text-[10px] font-semibold uppercase tracking-[0.18em] text-slate-400">Time of day</p>
+               <div className="grid grid-cols-3 gap-1.5">
+                 {TOD.map((t) => (
+                   <button
+@@ -204,15 +193,17 @@ export function JourneyHud() {
+                     type="button"
+                     onClick={() => journey.setTod(t.id)}
+                     aria-pressed={s.todMode === t.id}
+-                    className={`rounded-xl px-2 py-2 text-[11px] font-semibold transition ${s.todMode === t.id ? "bg-gold text-[#1a1405]" : "bg-white/5 text-slate-200 hover:bg-white/10"}`}
++                    className={`flex items-center justify-center gap-1.5 rounded-lg px-1.5 py-2 text-[11px] font-semibold transition ${s.todMode === t.id ? "bg-gold text-[#1a1405]" : "bg-white/5 text-slate-200 hover:bg-white/10"}`}
+                   >
+-                    <span aria-hidden>{t.icon}</span> {t.label}
++                    <t.Icon className="h-3.5 w-3.5" aria-hidden />
++                    {t.label}
+                   </button>
+                 ))}
+               </div>
+             </div>
++
+             <div>
+-              <p className="mb-1.5 text-[10px] font-bold uppercase tracking-[0.2em] text-slate-400">Graphics</p>
++              <p className="mb-1.5 text-[10px] font-semibold uppercase tracking-[0.18em] text-slate-400">Graphics</p>
+               <div className="grid grid-cols-4 gap-1.5">
+                 {QUALITY.map((q) => (
+                   <button
+@@ -220,22 +211,18 @@ export function JourneyHud() {
+                     type="button"
+                     onClick={() => journey.setQuality(q.id)}
+                     aria-pressed={s.qualitySetting === q.id}
+-                    className={`rounded-xl px-1.5 py-2 text-[11px] font-semibold transition ${s.qualitySetting === q.id ? "bg-gold text-[#1a1405]" : "bg-white/5 text-slate-200 hover:bg-white/10"}`}
++                    className={`rounded-lg px-1.5 py-2 text-[11px] font-semibold transition ${s.qualitySetting === q.id ? "bg-gold text-[#1a1405]" : "bg-white/5 text-slate-200 hover:bg-white/10"}`}
+                   >
+                     {q.label}
+                   </button>
+                 ))}
+               </div>
+-              <p className="mt-1.5 text-[10px] text-slate-400">
+-                Using <span className="font-semibold text-slate-200">{s.quality}</span> quality{s.qualitySetting === "auto" ? " (detected for this device)" : ""}. Scene: {ENV_LABEL[s.env]}.
+-              </p>
+             </div>
++
++            <p className="text-[10px] leading-snug text-slate-500">Drag to look around. Pinch or scroll to zoom.</p>
+           </div>
+         )}
+       </div>
+-      <div className="pointer-events-none absolute right-3 top-[58%] z-20 sm:right-5">
+-        <HornButton />
+-      </div>
+     </>
+   );
+ }
+diff --git a/src/components/LandingClient.tsx b/src/components/LandingClient.tsx
+index 1a8c0b5..2a64077 100644
+--- a/src/components/LandingClient.tsx
++++ b/src/components/LandingClient.tsx
+@@ -2,6 +2,7 @@
+ 
+ import { dynamic, Link, useRouter } from "@/lib/nav";
+ import { useEffect, useState } from "react";
++import { ArrowRight, Bus } from "lucide-react";
+ import { DEFAULT_CONFIG, type Gender } from "@/lib/layout";
+ import type { SeatsPayload } from "@/lib/types";
+ import { useSeats } from "@/lib/useSeats";
+@@ -88,36 +89,25 @@ export function LandingClient({ initial }: { initial: SeatsPayload | null }) {
+               <p className="text-[10px] uppercase tracking-[0.28em] text-slate-300">Accounting Department</p>
+             </div>
+           </div>
+-          <Link href="/book" className="book-cta pointer-events-auto" aria-label="Book your seat" onPointerEnter={prefetchBooking} onTouchStart={prefetchBooking} onFocus={prefetchBooking}>
+-            <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+-              <path d="M5 11V6a3 3 0 0 1 3-3h4a3 3 0 0 1 3 3v5" />
+-              <path d="M3 11h14a2 2 0 0 1 2 2v3H5a2 2 0 0 1-2-2v-3Z" />
+-              <path d="M7 19v2M15 19v2" />
+-            </svg>
+-            <span>Book Your Seat</span>
++          <Link href="/book" className="book-cta pointer-events-auto shrink-0 whitespace-nowrap" aria-label="Book your seat" onPointerEnter={prefetchBooking} onTouchStart={prefetchBooking} onFocus={prefetchBooking}>
++            <Bus className="h-4 w-4 shrink-0" aria-hidden />
++            <span>Book your seat</span>
+           </Link>
+         </header>
+ 
+         <div className="pointer-events-none mt-auto px-5 pb-8 pt-[38dvh] sm:px-10 md:mt-0 md:flex md:flex-1 md:items-center md:pb-0 md:pt-0">
+           <div className="max-w-xl rise">
+-            <p className="mb-4 inline-flex items-center gap-2 rounded-full border border-gold/40 bg-gold/10 px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.22em] text-gold-soft">
+-              <span className="h-1.5 w-1.5 rounded-full bg-gold" /> Educational Trip · Kuakata, Bangladesh
+-            </p>
++            <p className="mb-4 text-[11px] font-semibold uppercase tracking-[0.24em] text-gold-soft">Educational trip · Kuakata, Bangladesh</p>
+             <h1 className="font-display text-[2.6rem] font-medium leading-[1.02] tracking-tight text-white sm:text-6xl">
+               Choose your seat.
+               <br />
+               <span className="text-gold">Feel the journey.</span>
+             </h1>
+-            <p className="mt-4 max-w-md text-[15px] leading-relaxed text-slate-300">
+-              Step aboard a virtual coach before the trip begins. Spin it around, pick a seat, look out of your window as the
+-              Bangladeshi countryside rolls by — then reserve it in seconds.
+-            </p>
++            <p className="mt-4 max-w-sm text-[15px] leading-relaxed text-slate-300">Explore the coach in 3D, pick your seat and reserve it in seconds.</p>
+             <div className="pointer-events-auto mt-7 flex flex-wrap items-center gap-3">
+               <Link href="/book" className="btn btn-gold px-7 py-4 text-base" onPointerEnter={prefetchBooking} onTouchStart={prefetchBooking} onFocus={prefetchBooking}>
+-                Explore Bus &amp; Book Seat
+-                <svg viewBox="0 0 20 20" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
+-                  <path d="M4 10h12M11 5l5 5-5 5" />
+-                </svg>
++                Explore &amp; book a seat
++                <ArrowRight className="h-4 w-4" aria-hidden />
+               </Link>
+             </div>
+           </div>
+@@ -146,7 +136,7 @@ export function LandingClient({ initial }: { initial: SeatsPayload | null }) {
+           </button>
+         </form>
+         <p className="text-center text-xs text-slate-500">
+-          Kuakata Tour 2026 · Accounting Department · Private educational trip — not a commercial service.
++          Kuakata Tour 2026 · Accounting Department · Private educational trip
+         </p>
+       </footer>
+     </main>
+diff --git a/src/components/SeatMap2D.tsx b/src/components/SeatMap2D.tsx
+index 3d029d4..37b32f6 100644
+--- a/src/components/SeatMap2D.tsx
++++ b/src/components/SeatMap2D.tsx
+@@ -1,5 +1,7 @@
+ "use client";
+ 
++import { ArrowUp, Mars, Venus } from "lucide-react";
++
+ import { useMemo } from "react";
+ import { buildLayout, rowLetter, STATUS_COLORS, type BusConfig, type Gender, type SeatDef, type SeatVisual } from "@/lib/layout";
+ 
+@@ -19,7 +21,7 @@ export function SeatMap2D({
+ }: {
+   config: BusConfig;
+   booked: string[];
+-  /** seat -> passenger gender; booked seats show a ♂ / ♀ marker */
++  /** seat -> passenger gender; booked seats show a male / female marker */
+   genders?: Record<string, Gender>;
+   selected?: string | null;
+   onPick?: (label: string) => void;
+@@ -57,7 +59,7 @@ export function SeatMap2D({
+         {s.label}
+         {v === "booked" && genders?.[s.label] && (
+           <span className="absolute -right-1 -top-1 grid h-4 w-4 place-items-center rounded-full bg-white text-[10px] font-black leading-none text-[#b32d2d] shadow">
+-            {genders[s.label] === "female" ? "♀" : "♂"}
++            {genders[s.label] === "female" ? <Venus className="h-3 w-3" aria-hidden /> : <Mars className="h-3 w-3" aria-hidden />}
+           </span>
+         )}
+         <span className="absolute inset-x-1 bottom-0.5 h-0.5 rounded bg-black/25" />
+@@ -68,7 +70,7 @@ export function SeatMap2D({
+   return (
+     <div className="mx-auto w-fit rounded-3xl border border-white/10 bg-white/[0.04] p-4">
+       <div className="mb-3 flex items-center justify-between gap-6 text-[10px] font-semibold uppercase tracking-widest text-slate-400">
+-        <span>▲ Front</span>
++        <span className="inline-flex items-center gap-1"><ArrowUp className="h-3 w-3" aria-hidden /> Front</span>
+         <span className="rounded-full border border-white/10 px-2 py-0.5">Driver</span>
+       </div>
+       <div className="flex flex-col gap-2">
+diff --git a/src/components/TicketView.tsx b/src/components/TicketView.tsx
+index 987a877..4768769 100644
+--- a/src/components/TicketView.tsx
++++ b/src/components/TicketView.tsx
+@@ -1,5 +1,7 @@
+ "use client";
+ 
++import { Check, Download, Printer } from "lucide-react";
++
+ import { Link } from "@/lib/nav";
+ import { useEffect, useState } from "react";
+ import type { TicketData } from "@/lib/types";
+@@ -122,7 +124,7 @@ function drawTicket(canvas: HTMLCanvasElement, t: TicketData) {
+   g.fill();
+   g.fillStyle = "#fff";
+   g.font = `800 18px ${sans}`;
+-  g.fillText(t.status === "CONFIRMED" ? "✓ CONFIRMED" : "CANCELLED", 1215, 428);
++  g.fillText(t.status === "CONFIRMED" ? "CONFIRMED" : "CANCELLED", 1215, 428);
+   g.fillStyle = "#0a1630";
+   const b = bars(t.reference);
+   const bw = b[b.length - 1].x + b[b.length - 1].w;
+@@ -182,7 +184,7 @@ export function TicketView({ reference }: { reference: string }) {
+     <div className="mx-auto w-full max-w-4xl">
+       {ok && (
+         <div className="no-print rise mb-8 text-center">
+-          <div className="mx-auto mb-4 grid h-14 w-14 place-items-center rounded-full bg-emerald/20 text-3xl text-[#5fd99a]">✓</div>
++          <div className="mx-auto mb-4 grid h-14 w-14 place-items-center rounded-full bg-emerald/20 text-[#5fd99a]"><Check className="h-7 w-7" aria-hidden /></div>
+           <h1 className="font-display text-3xl text-white sm:text-4xl">Seat {t.seatLabel} is yours, {t.passengerName.split(" ")[0]}.</h1>
+           <p className="mt-2 text-sm text-slate-400">Your booking is confirmed. Save or print your ticket and keep the reference handy.</p>
+         </div>
+@@ -225,7 +227,7 @@ export function TicketView({ reference }: { reference: string }) {
+             <p className="text-[11px] font-bold uppercase tracking-[0.25em] text-[#8a7d58]">Seat</p>
+             <p className="font-display text-7xl font-bold leading-none sm:text-8xl">{t.seatLabel}</p>
+             <span className={`mt-4 inline-block rounded-full px-4 py-1.5 text-xs font-extrabold tracking-wider text-white ${ok ? "bg-emerald" : "bg-seat-booked"}`}>
+-              {ok ? "✓ CONFIRMED" : "CANCELLED"}
++              {ok && <Check className="mr-1 inline h-3.5 w-3.5 -translate-y-px" aria-hidden />}{ok ? "CONFIRMED" : "CANCELLED"}
+             </span>
+             <svg viewBox={`0 0 ${bw} 40`} preserveAspectRatio="none" className="mx-auto mt-5 h-14 w-full max-w-[220px]" aria-hidden>
+               {b.map((bar, i) => (
+@@ -240,10 +242,10 @@ export function TicketView({ reference }: { reference: string }) {
+ 
+       <div className="no-print mt-8 flex flex-wrap justify-center gap-3">
+         <button onClick={download} className="btn btn-gold">
+-          ⬇ Download ticket (PNG)
++          <Download className="h-4 w-4" aria-hidden /> Download ticket (PNG)
+         </button>
+         <button onClick={() => window.print()} className="btn btn-ghost">
+-          🖨 Print / Save as PDF
++          <Printer className="h-4 w-4" aria-hidden /> Print / Save as PDF
+         </button>
+         <Link href="/" className="btn btn-ghost">
+           Home
+diff --git a/src/components/ViewMenu.tsx b/src/components/ViewMenu.tsx
+index 879cb9c..17676bc 100644
+--- a/src/components/ViewMenu.tsx
++++ b/src/components/ViewMenu.tsx
+@@ -1,17 +1,18 @@
+ "use client";
+ 
+ import { useCallback, useEffect, useId, useRef, useState } from "react";
++import { Camera, Check, ChevronDown, type LucideIcon } from "lucide-react";
+ 
+ export interface ViewOption<T extends string = string> {
+   id: T;
+   label: string;
+-  icon?: string;
++  icon?: LucideIcon;
+ }
+ 
+ export interface ViewToggle {
+   id: string;
+   label: string;
+-  icon?: string;
++  icon?: LucideIcon;
+   checked: boolean;
+   onToggle: () => void;
+ }
+@@ -27,6 +28,8 @@ export function ViewMenu<T extends string>({
+   onSelect,
+   toggles,
+   placement = "down",
++  align,
++  compact = false,
+   title = "Camera View",
+   className = "",
+ }: {
+@@ -35,6 +38,10 @@ export function ViewMenu<T extends string>({
+   onSelect: (id: T) => void;
+   toggles?: ViewToggle[];
+   placement?: "down" | "up";
++  /** which edge of the button the menu is anchored to (default: right for "up", left for "down") */
++  align?: "left" | "right";
++  /** icon-only button (used inside tight toolbars) */
++  compact?: boolean;
+   title?: string;
+   className?: string;
+ }) {
+@@ -75,14 +82,13 @@ export function ViewMenu<T extends string>({
+         aria-haspopup="menu"
+         aria-expanded={open}
+         aria-controls={open ? menuId : undefined}
+-        className="glass inline-flex min-h-11 items-center gap-2 rounded-full px-4 text-sm font-semibold text-white transition hover:bg-white/10 active:scale-[0.97]"
++        aria-label={`${title}${current ? `: ${current.label}` : ""}`}
++        className="glass inline-flex h-11 min-w-11 items-center justify-center gap-2 rounded-full px-3 text-sm font-semibold text-white transition hover:bg-white/10 active:scale-[0.97] sm:px-4"
+       >
+-        <span aria-hidden>🎥</span>
+-        <span>{title}</span>
+-        {current && <span className="hidden max-w-[8rem] truncate text-xs font-medium text-gold-soft sm:inline">· {current.label}</span>}
+-        <span aria-hidden className={`text-[10px] text-slate-400 transition-transform ${open ? (placement === "up" ? "" : "rotate-180") : placement === "up" ? "rotate-180" : ""}`}>
+-          ▾
+-        </span>
++        <Camera className="h-[18px] w-[18px]" aria-hidden />
++        {!compact && <span className="hidden sm:inline">{title}</span>}
++        {!compact && current && <span className="hidden max-w-[8rem] truncate text-xs font-medium text-gold-soft md:inline">{current.label}</span>}
++        <ChevronDown aria-hidden className={`${compact ? "!hidden" : "hidden"} h-3.5 w-3.5 text-slate-400 transition-transform sm:block ${open ? (placement === "up" ? "" : "rotate-180") : placement === "up" ? "rotate-180" : ""}`} />
+       </button>
+ 
+       {open && (
+@@ -90,7 +96,7 @@ export function ViewMenu<T extends string>({
+           id={menuId}
+           role="menu"
+           aria-label={title}
+-          className={`sheet-in absolute left-0 z-40 w-[min(78vw,15rem)] overflow-hidden rounded-2xl border border-white/15 bg-[rgba(10,16,32,0.97)] p-1.5 shadow-2xl ${placement === "up" ? "bottom-full mb-2" : "top-full mt-2"}`}
++          className={`sheet-in absolute ${(align ?? (placement === "up" ? "right" : "left")) === "right" ? "right-0" : "left-0"} z-40 w-[min(78vw,15rem)] overflow-hidden rounded-2xl border border-white/15 bg-[rgba(10,16,32,0.97)] p-1.5 shadow-2xl ${placement === "up" ? "bottom-full mb-2" : "top-full mt-2"}`}
+         >
+           {options.map((o) => {
+             const on = o.id === active;
+@@ -106,17 +112,9 @@ export function ViewMenu<T extends string>({
+                 }}
+                 className={`flex min-h-11 w-full items-center gap-3 rounded-xl px-3 text-left text-sm font-semibold transition ${on ? "bg-gold/15 text-gold-soft" : "text-slate-200 hover:bg-white/10"}`}
+               >
+-                {o.icon && (
+-                  <span aria-hidden className="w-5 text-center text-base">
+-                    {o.icon}
+-                  </span>
+-                )}
++                {o.icon && <o.icon className="h-4 w-4 shrink-0 opacity-80" aria-hidden />}
+                 <span className="flex-1">{o.label}</span>
+-                {on && (
+-                  <span aria-hidden className="text-gold">
+-                    ✓
+-                  </span>
+-                )}
++                {on && <Check className="h-4 w-4 text-gold" aria-hidden />}
+               </button>
+             );
+           })}
+@@ -135,11 +133,7 @@ export function ViewMenu<T extends string>({
+                   }}
+                   className="flex min-h-11 w-full items-center gap-3 rounded-xl px-3 text-left text-sm font-semibold text-slate-200 transition hover:bg-white/10"
+                 >
+-                  {t.icon && (
+-                    <span aria-hidden className="w-5 text-center text-base">
+-                      {t.icon}
+-                    </span>
+-                  )}
++                  {t.icon && <t.icon className="h-4 w-4 shrink-0 opacity-80" aria-hidden />}
+                   <span className="flex-1">{t.label}</span>
+                 </button>
+               ))}
+diff --git a/src/components/three/world/World.tsx b/src/components/three/world/World.tsx
+index 957e820..e6cda46 100644
+--- a/src/components/three/world/World.tsx
++++ b/src/components/three/world/World.tsx
+@@ -391,7 +391,7 @@ export class WorldRuntime {
+     if (!notice && p.bridge !== this.lastBridge && p.bridge >= 0) notice = { kind: "bridge", i: p.bridge };
+     this.lastCur = p.cur;
+     this.lastBridge = p.bridge;
+-    journey.place(p, m.jam, notice);
++    journey.place(p, m.jam, notice, m.v);
+     const dbg = (typeof window !== "undefined" ? (window as unknown as { __KT_DEBUG?: Record<string, unknown> }).__KT_DEBUG : undefined);
+     if (dbg) {
+       const tr = this.traffic;
+diff --git a/src/components/three/world/config.ts b/src/components/three/world/config.ts
+index b0aad9d..34510d7 100644
+--- a/src/components/three/world/config.ts
++++ b/src/components/three/world/config.ts
+@@ -41,8 +41,13 @@ export function dominantEnv(w: number[]): EnvId {
+   return ENV_IDS[b];
+ }
+ 
+-/** Nominal speed of the bus (m/s) — the traffic model is expressed relative to this. */
+-export const BUS_SPEED = 20;
++/**
++ * Free-road cruising speed of the bus (m/s) = 90 km/h.
++ * History: V5 drove a constant 20 m/s; the original per-scene speeds were 11-25 m/s with the expressway at 25 m/s.
++ * V6 kept 20 m/s as the *target* but the traffic model then shaved it down even on empty roads, so the bus felt slow.
++ * 25 m/s is the original expressway cruise; the traffic model only goes below it when vehicles / queues are actually near.
++ */
++export const BUS_SPEED = 25;
+ 
+ /* ------------------------------------------------------------------ */
+ /*  Graphics quality                                                   */
+diff --git a/src/components/three/world/store.ts b/src/components/three/world/store.ts
+index f28fb4b..19c23a2 100644
+--- a/src/components/three/world/store.ts
++++ b/src/components/three/world/store.ts
+@@ -29,6 +29,8 @@ export interface Notice {
+ export interface JourneyState {
+   place: PlaceInfo;
+   jam: number;
++  /** bus speed in km/h, rounded to steps of 4 so React only updates on visible changes */
++  kmh: number;
+   notice: Notice | null;
+   qualitySetting: QualitySetting;
+   quality: Quality;
+@@ -43,6 +45,7 @@ let noticeN = 0;
+ let state: JourneyState = {
+   place: { cur: -1, next: 0, progress: 0, road: "N760", bridge: -1, inTown: false },
+   jam: 0,
++  kmh: 0,
+   notice: null,
+   qualitySetting: "auto",
+   quality: "medium",
+@@ -97,12 +100,13 @@ export const journey = {
+     set({ todMode: m });
+   },
+   /** Where the bus is on the real route (called ~4x / second; only publishes on a visible change). */
+-  place(p: PlaceInfo, jam: number, notice: { kind: Notice["kind"]; i: number } | null) {
++  place(p: PlaceInfo, jam: number, notice: { kind: Notice["kind"]; i: number } | null, speed = 0) {
+     const o = state.place;
+     const jamBucket = Math.round(jam * 5) / 5;
+     const prog = Math.round(p.progress * 400) / 400;
+-    if (!notice && o.cur === p.cur && o.road === p.road && o.bridge === p.bridge && o.inTown === p.inTown && state.jam === jamBucket && Math.round(o.progress * 400) / 400 === prog) return;
+-    set({ place: { ...p, progress: prog }, jam: jamBucket, ...(notice ? { notice: { n: ++noticeN, ...notice } } : {}) });
++    const kmh = Math.round((speed * 3.6) / 4) * 4;
++    if (!notice && o.cur === p.cur && o.road === p.road && o.bridge === p.bridge && o.inTown === p.inTown && state.jam === jamBucket && state.kmh === kmh && Math.round(o.progress * 400) / 400 === prog) return;
++    set({ place: { ...p, progress: prog }, jam: jamBucket, kmh, ...(notice ? { notice: { n: ++noticeN, ...notice } } : {}) });
+   },
+   /** Called from the render loop; only triggers React when something visible actually changed. */
+   report(p: { env: EnvId; period: string; clock: string }) {
+diff --git a/src/components/three/world/traffic.ts b/src/components/three/world/traffic.ts
+index 016f978..c464b41 100644
+--- a/src/components/three/world/traffic.ts
++++ b/src/components/three/world/traffic.ts
+@@ -68,7 +68,8 @@ interface KindSet {
+ }
+ 
+ const AMAX: Record<VKind, number> = { sedan: 2.0, suv: 1.7, truck: 0.8, coach: 0.9, bike: 3.0, cng: 1.2 };
+-const V0: Record<VKind, [number, number]> = { sedan: [23, 29], suv: [21, 27], truck: [12.5, 17], coach: [17, 22.5], bike: [17, 25], cng: [9, 13] };
++// desired speeds (m/s); the bus cruises at 25 so cars are faster and trucks / coaches / CNGs are what the bus overtakes
++const V0: Record<VKind, [number, number]> = { sedan: [25, 32], suv: [23, 30], truck: [13, 17.5], coach: [18, 23], bike: [19, 28], cng: [9, 13] };
+ /** share of each kind per environment (city, suburb, highway, river, coast) */
+ const MIX: Record<VKind, number[]> = {
+   sedan: [0.3, 0.28, 0.26, 0.26, 0.3],
+@@ -83,8 +84,10 @@ export class TrafficSystem {
+   readonly root = new THREE.Group();
+   /** horn events produced this frame (the audio system drains this) */
+   readonly horns: HornEvent[] = [];
+-  /** the player asked to honk (before overtaking) */
++  /** toots the player's bus sounds this frame (decided automatically by the simulation; there is no manual horn) */
+   busHorn = 0;
++  private busHornCd = 8;
++  private busHornEval = 1;
+   readonly veh: Veh[] = [];
+   /** bus state (lateral position / yaw while overtaking) */
+   lat = 0;
+@@ -216,8 +219,8 @@ export class TrafficSystem {
+         const kind = this.pickKind(s, lane);
+         const v = this.makeVeh(kind, lane, s);
+         // vehicles ahead of the bus in its own lane must not be slower than the bus at start (no instant jams)
+-        v.v = Math.min(v.v0, lane === 0 ? 18 : v.v0 * 0.9);
+-        if (lane === 0 && s > offset && v.v0 < 20) v.v0 = 20 + this.rnd() * 4;
++        v.v = Math.min(v.v0, lane === 0 ? 22 : v.v0 * 0.9);
++        if (lane === 0 && s > offset && v.v0 < 24) v.v0 = 24 + this.rnd() * 3;
+         this.veh.push(v);
+       }
+     }
+@@ -276,26 +279,31 @@ export class TrafficSystem {
+     return true;
+   }
+ 
++  /**
++   * Fraction of its desired speed a vehicle keeps in a congestion zone. Heavy zones (town centres) crawl and have gentle
++   * stop-and-go waves, but traffic keeps moving: even the worst jam flows at roughly 15-45 km/h instead of standing still.
++   */
+   private zoneFactor(s: number, id: number, jamBias: number) {
+     const z = trafficAt(s);
+-    let f = 1 - 0.9 * z.jam * jamBias;
+-    if (z.jam > 0.55) {
++    let f = 1 - 0.5 * z.jam * jamBias;
++    if (z.jam > 0.6) {
+       // stop-and-go waves that travel backwards through the queue
+       const wave = Math.sin(2 * Math.PI * (s / 140 - this.time / 22) + (id % 5) * 0.15);
+-      const m = 0.1 + 0.9 * sstep(-0.35, 0.45, wave);
+-      f *= lerp(1, m, clamp((z.jam - 0.55) / 0.4, 0, 1));
++      const m = 0.5 + 0.5 * sstep(-0.35, 0.45, wave);
++      f *= lerp(1, m, clamp((z.jam - 0.6) / 0.4, 0, 1));
+     }
+-    return Math.max(0.04, f);
++    return Math.max(0.15, f);
+   }
+ 
+-  private idm(v: number, v0: number, amax: number, jam: number, lead: Veh | null, gap: number): number {
++  /** `amax` = free-road acceleration, `aBrake` = the "comfortable" braking authority used by the interaction term. */
++  private idm(v: number, v0: number, amax: number, jam: number, lead: Veh | null, gap: number, aBrake = amax): number {
+     const b = 2.4;
+     let a = amax * (1 - Math.pow(v / Math.max(0.5, v0), 4));
+     if (lead) {
+       const s0 = 2.2 + jam * 0.6;
+       const dv = v - lead.v;
+-      const sStar = s0 + Math.max(0, v * 1.35 + (v * dv) / (2 * Math.sqrt(amax * b)));
+-      a -= amax * Math.pow(sStar / Math.max(0.3, gap), 2);
++      const sStar = s0 + Math.max(0, v * 1.35 + (v * dv) / (2 * Math.sqrt(aBrake * b)));
++      a -= aBrake * Math.pow(sStar / Math.max(0.3, gap), 2);
+     }
+     return clamp(a, -9, amax);
+   }
+@@ -318,12 +326,17 @@ export class TrafficSystem {
+     /* ----- the player's bus ----- */
+     const bz = trafficAt(m.offset);
+     const ahead = this.leader(bus, this.lat > 1.8 ? 1 : 0, bus, true);
+-    const townSlow = 1 - 0.38 * sstep(0.3, 0.6, bz.density);
+-    let v0b = m.playing ? m.cruise * townSlow * this.zoneFactor(m.offset, 0, 0.8) : 0;
++    // How much traffic is really around the bus: 0 = nothing within ~150 m ahead, 1 = a vehicle right in front.
++    // Town / jam zones only slow the bus in proportion to this, so an empty road is always driven at full cruising speed.
++    const crowd = sstep(150, 45, ahead.gap);
++    const townSlow = 1 - 0.3 * sstep(0.3, 0.65, bz.density) * Math.max(0.2, crowd);
++    const zoneRel = Math.max(crowd, sstep(0.55, 0.9, bz.jam));
++    const free = m.cruise * townSlow;
++    let v0b = m.playing ? free * lerp(1, this.zoneFactor(m.offset, 0, 0.8), zoneRel) : 0;
+     if (this.latTarget > 0.5) v0b = Math.max(v0b, m.cruise * 1.12);
+     let a: number;
+     if (!m.playing) a = clamp((0 - m.v) * 1.6, -3.5, 0);
+-    else a = this.idm(m.v, v0b, 1.15, bz.jam, ahead.w, ahead.gap);
++    else a = this.idm(m.v, v0b, 1.9, bz.jam, ahead.w, ahead.gap, 1.2);
+     const prev = m.v;
+     m.v = Math.max(0, m.v + a * dts);
+     if (!m.playing && m.v < 0.03) m.v = 0;
+@@ -335,6 +348,38 @@ export class TrafficSystem {
+     bus.s = m.offset;
+     bus.v = m.v;
+ 
++    // Automatic horn of the player's bus (no manual control): warns slow / vulnerable vehicles ahead, protests when
++    // someone cuts in or when it is stuck in a queue. Chance and frequency grow with congestion, never continuous.
++    this.busHornCd -= dt;
++    this.busHornEval -= dt;
++    if (m.playing && this.busHornEval <= 0) {
++      this.busHornEval = 0.5;
++      if (this.busHornCd <= 0 && this.busHorn === 0) {
++        let p = 0;
++        let toots = 1;
++        const w = ahead.w;
++        if (w && ahead.gap < 40 && m.v > 3) {
++          const small = w.kind === "bike" || w.kind === "cng";
++          if (small) {
++            p = 0.4;
++            toots = 2;
++          } else if (m.v - w.v > 3) p = 0.3;
++          else if (bz.jam > 0.3 && ahead.gap < 14) p = 0.06 + 0.2 * bz.jam;
++        }
++        if (w && m.v < 3 && ahead.gap < 12 && bz.jam > 0.3) p = Math.max(p, 0.08 + 0.3 * bz.jam);
++        for (const o of this.veh) {
++          if (o.dir === 1 && o.chg && o.chg.to === 0 && o.chg.from !== 0 && o.s - bus.s > 0 && o.s - bus.s < 30) {
++            p = Math.max(p, 0.7);
++            break;
++          }
++        }
++        if (p > 0 && this.rnd() < p) {
++          this.busHorn = toots + (this.rnd() < 0.25 ? 1 : 0);
++          this.busHornCd = lerp(30, 10, bz.jam) * (0.8 + this.rnd() * 0.6);
++        }
++      }
++    }
++
+     // lane change of the bus: overtake slow leaders when the overtaking lane is free
+     this.busCd -= dt;
+     if (this.latT < 1) {
+@@ -349,12 +394,13 @@ export class TrafficSystem {
+     if (m.playing && this.latT >= 1 && this.busCd <= 0 && m.v > 6) {
+       if (this.latTarget === 0) {
+         const ld = this.leader(bus, 0, bus, true);
+-        if (ld.w && ld.gap < 36 && ld.w.v < v0b * 0.82 && bz.jam < 0.3 && ld.w.v > 1.5 && this.laneFree(bus, 1, bus, true, 14, 14)) {
++        if (ld.w && ld.gap < 75 && ld.w.v < free * 0.88 && bz.jam < 0.5 && ld.w.v > 1.5 && this.laneFree(bus, 1, bus, true, 14, 14)) {
+           this.latFrom = this.lat;
+           this.latTarget = LANE_XS[1];
+           this.latT = 0;
+-          this.busCd = 5;
+-          this.busHorn++;
++          this.busCd = 4;
++          this.busHorn = Math.max(this.busHorn, 2);
++          this.busHornCd = Math.max(this.busHornCd, 7);
+         } else this.busCd = 0.6;
+       } else {
+         let clear = true;
+@@ -416,27 +462,33 @@ export class TrafficSystem {
+           const fast = FAST_LANE[v.lane];
+           if (v.lane === slow && ld.w && ld.gap < 22 + v.v * 0.9 && ld.w.v < v0e - 1.6 && this.laneFree(v, fast, bus, false, 10, 12)) {
+             v.chg = { from: v.lane, to: fast, t: 0, dur: 2.4 };
+-            if (v.dir === 1 && ld.w === bus && ld.gap < 40) this.requestHorn(v, 0.9, 1, 1);
+-          } else if (v.lane === fast && v.fastT > 7 && v.v0 < 25 && this.laneFree(v, slow, bus, false, 22, 20)) {
++            if (v.dir === 1 && ld.w === bus && ld.gap < 40) this.requestHorn(v, 0);
++          } else if (v.lane === fast && v.fastT > 7 && v.v0 < 27 && this.laneFree(v, slow, bus, false, 22, 20)) {
+             v.chg = { from: v.lane, to: slow, t: 0, dur: 2.6 };
+-          } else if (v.lane === slow && v.v0 > 24 && !ld.w && this.rnd() < 0.015 && this.laneFree(v, fast, bus, false, 20, 16)) {
++          } else if (v.lane === slow && v.v0 > 26 && !ld.w && this.rnd() < 0.015 && this.laneFree(v, fast, bus, false, 20, 16)) {
+             v.chg = { from: v.lane, to: fast, t: 0, dur: 2.6 };
+           }
+         }
+       }
+ 
+-      // horns: overtaking vehicles near the bus, honks in congestion, occasional greeting by oncoming trucks / coaches
++      // Automatic horns (checked about once a second per vehicle, audible range only):
++      //  overtaking vehicles that just pulled out near the bus, honks in queues, trucks / coaches greeting on the oncoming side,
++      //  CNGs and motorcycles beeping in busy streets. Everything is rate-limited and scales with congestion.
+       v.hornCd -= dt;
+-      if (v.hornCd <= 0 && gl <= 0) {
+-        const rel = (v.s - m.offset) * v.dir;
++      if (v.hornCd <= 0) {
++        v.hornCd = 0.8 + this.rnd() * 0.6;
+         const d = Math.abs(v.s - m.offset);
+-        let p = 0;
+-        if (z.jam > 0.3 && v.v < 4 && ld.w && ld.gap < 8) p = 0.06 * z.jam;
+-        else if (v.dir === -1 && d < 90 && (v.kind === "truck" || v.kind === "coach")) p = 0.006;
+-        else if (v.dir === 1 && rel < 0 && d < 40 && v.chg) p = 0.35;
+-        else if (z.density > 0.45 && v.kind !== "truck") p = 0.004 * z.density;
+-        if (p > 0 && this.rnd() < p * dt * 8 && d < 170) this.requestHorn(v, 0.35 + this.rnd() * 0.55, v.kind === "cng" || v.kind === "bike" ? 2 : 1 + (this.rnd() < 0.3 ? 1 : 0), 1);
+-        v.hornCd = 1.2;
++        if (gl <= 0 && d < 170) {
++          const rel = (v.s - m.offset) * v.dir;
++          const small = v.kind === "cng" || v.kind === "bike";
++          let p = 0;
++          if (z.jam > 0.25 && v.v < 5 && ld.w && ld.gap < 10) p = 0.04 + 0.16 * z.jam;
++          else if (v.dir === 1 && rel < 0 && d < 40 && v.chg) p = 0.5;
++          else if (v.dir === -1 && d < 90 && (v.kind === "truck" || v.kind === "coach")) p = 0.025;
++          else if (small && z.density > 0.3) p = 0.01 + 0.035 * z.density;
++          else if (z.density > 0.4 && v.kind !== "truck") p = 0.012 * z.density;
++          if (p > 0 && this.rnd() < p) this.requestHorn(v, z.jam);
++        }
+       }
+     }
+ 
+@@ -453,10 +505,36 @@ export class TrafficSystem {
+     this.writeInstances(m, night, bend);
+   }
+ 
+-  private requestHorn(v: Veh, dur: number, toots: number, _p: number) {
++  /** Per-type horn character: trucks / coaches use long deep notes, cars short ones, CNGs and bikes quick beeps. */
++  private requestHorn(v: Veh, jam: number) {
+     if (this.horns.length > 1) return;
+-    v.hornCd = 12 + this.rnd() * 14;
+-    this.hornGlobalCd = 2.2 + this.rnd() * 3.5;
++    const r = this.rnd.bind(this);
++    let dur: number;
++    let toots: number;
++    switch (v.kind) {
++      case "truck":
++        dur = 0.9 + r() * 0.8;
++        toots = r() < 0.35 ? 2 : 1;
++        break;
++      case "coach":
++        dur = 0.55 + r() * 0.5;
++        toots = r() < 0.3 ? 2 : 1;
++        break;
++      case "bike":
++        dur = 0.12 + r() * 0.14;
++        toots = 2;
++        break;
++      case "cng":
++        dur = 0.14 + r() * 0.18;
++        toots = r() < 0.4 ? 3 : 2;
++        break;
++      default:
++        dur = 0.16 + r() * 0.3;
++        toots = r() < 0.35 ? 2 : 1;
++    }
++    const busy = 1 - 0.55 * clamp(jam, 0, 1);
++    v.hornCd = (12 + r() * 14) * busy;
++    this.hornGlobalCd = (3.5 + r() * 5) * busy;
+     this.horns.push({ vid: v.id, kind: v.kind, dur, toots });
+   }
+ 
+diff --git a/src/components/three/world/types.ts b/src/components/three/world/types.ts
+index ca91f90..22dfa2a 100644
+--- a/src/components/three/world/types.ts
++++ b/src/components/three/world/types.ts
+@@ -19,4 +19,4 @@ export interface Motion {
+   /** True while the driver is braking hard (air-brake hiss). */
+   braking: boolean;
+ }
+-export const createMotion = (offset = 0): Motion => ({ offset, own: 0, v: 0, playing: false, cruise: 20, acc: 0, jam: 0, gap: 999, lat: 0, braking: false });
++export const createMotion = (offset = 0): Motion => ({ offset, own: 0, v: 0, playing: false, cruise: 25, acc: 0, jam: 0, gap: 999, lat: 0, braking: false });
+diff --git a/src/lib/vehicleAudio.ts b/src/lib/vehicleAudio.ts
+index 36865f4..cb7fe0e 100644
+--- a/src/lib/vehicleAudio.ts
++++ b/src/lib/vehicleAudio.ts
+@@ -8,8 +8,9 @@
+  *  - Traffic: every close vehicle gets its own positional voice (HRTF/equal-power PannerNode, inverse-distance
+  *    attenuation, air-absorption low-pass, manual Doppler, pass-by "whoosh"), with different engines for cars, SUVs,
+  *    trucks, coaches, motorcycles and CNG auto-rickshaws.
+- *  - Horns: the player's air horn (hold to sound), plus other vehicles' horns that differ per vehicle type, are positional,
+- *    rate-limited and never stack beyond two at once.
++ *  - Horns: fully automatic (there is no horn button). The simulation decides when the player's bus and the other vehicles
++ *    honk (overtaking, slow / small vehicles ahead, cut-ins, queues; more often in congestion). Each vehicle type has its own
++ *    horn, other vehicles' horns are positional with distance volume / air absorption, and never stack beyond two at once.
+  *  - Mixing: sub-buses -> cabin low-pass -> master -> compressor/limiter, mute + volume, smooth fades.
+  *  - Mobile: the AudioContext is only created / resumed inside a user gesture (pointerdown / touchend / keydown / click).
+  */
+@@ -43,11 +44,10 @@ export interface AudioUiState {
+   muted: boolean;
+   volume: number;
+   ready: boolean;
+-  horn: boolean;
+ }
+ 
+ const LS = "kuakata.audio.v2";
+-let ui: AudioUiState = { muted: false, volume: 0.8, ready: false, horn: false };
++let ui: AudioUiState = { muted: false, volume: 0.8, ready: false };
+ const subs = new Set<() => void>();
+ const emit = () => subs.forEach((f) => f());
+ const setUi = (p: Partial<AudioUiState>) => {
+@@ -225,9 +225,6 @@ class VehicleAudio {
+   private surfGain!: GainNode;
+   private voices = new Map<number, Voice>();
+   private horns: HornVoice[] = [];
+-  private playerHorn: HornVoice | null = null;
+-  private hornHeld = false;
+-  private hornSince = 0;
+   private initStarted = false;
+   private listenGain = 0.3;
+   private active = true;
+@@ -266,12 +263,6 @@ class VehicleAudio {
+       if (document.hidden) void this.ctx.suspend();
+       else if (this.active) void this.ctx.resume();
+     });
+-    window.addEventListener("keydown", (e) => {
+-      if ((e.key === "h" || e.key === "H") && !e.repeat && !(e.target as HTMLElement | null)?.closest?.("input,textarea,select")) this.hornDown();
+-    });
+-    window.addEventListener("keyup", (e) => {
+-      if (e.key === "h" || e.key === "H") this.hornUp();
+-    });
+   }
+ 
+   /** Create (first call) / resume the audio graph. Must run inside a user gesture on mobile browsers. */
+@@ -477,36 +468,22 @@ class VehicleAudio {
+ 
+   /* ---------------- horns ---------------- */
+ 
+-  hornDown() {
+-    if (this.hornHeld) return;
+-    this.hornHeld = true;
+-    this.hornSince = performance.now();
+-    setUi({ horn: true });
+-    void this.unlock().then(() => {
+-      if (this.hornHeld && !this.playerHorn) this.playerHorn = this.startHorn("player", -1, null, 0.62);
+-    });
+-  }
+-  hornUp() {
+-    if (!this.hornHeld) return;
+-    this.hornHeld = false;
+-    setUi({ horn: false });
+-    if (this.playerHorn) {
+-      this.releaseHorn(this.playerHorn, 0.14);
+-      this.playerHorn = null;
+-    }
+-  }
+-  /** Quick programmatic honk of the player's horn (e.g. before overtaking). */
++  /**
++   * The player's own horn. Only ever called by the simulation (traffic.ts decides when it is appropriate), never by a UI control.
++   * `toots` short notes of slightly different length so consecutive honks do not sound identical.
++   */
+   honk(toots: number) {
+-    if (!this.ctx || ui.muted || this.playerHorn) return;
+-    const ctx = this.ctx;
+-    for (let i = 0; i < toots; i++) {
++    if (!this.ctx || ui.muted) return;
++    let at = 0;
++    for (let i = 0; i < Math.min(3, toots); i++) {
++      const len = 0.2 + Math.random() * 0.22 + (i === toots - 1 && toots > 1 ? 0.12 : 0);
+       window.setTimeout(() => {
+-        if (this.hornHeld || !this.ctx) return;
++        if (!this.ctx) return;
+         const h = this.startHorn("player", -1, null, 0.5);
+-        window.setTimeout(() => this.releaseHorn(h, 0.08), 240);
+-      }, i * 420);
++        window.setTimeout(() => this.releaseHorn(h, 0.08), len * 1000);
++      }, at * 1000);
++      at += len + 0.13 + Math.random() * 0.1;
+     }
+-    void ctx;
+   }
+ 
+   private startHorn(kind: string, vid: number, pos: { x: number; y: number; z: number } | null, level: number): HornVoice {
+@@ -516,7 +493,9 @@ class VehicleAudio {
+     gain.gain.value = 0;
+     const lp = ctx.createBiquadFilter();
+     lp.type = "lowpass";
+-    lp.frequency.value = spec.lp;
++    // air absorption: distant horns lose their high end (volume itself follows the PannerNode's distance model)
++    const dist = pos ? Math.hypot(pos.x, pos.y, pos.z) : 0;
++    lp.frequency.value = spec.lp / (1 + dist / 70);
+     const sat = ctx.createWaveShaper();
+     const curve = new Float32Array(256);
+     for (let i = 0; i < 256; i++) {
+@@ -525,7 +504,8 @@ class VehicleAudio {
+     }
+     sat.curve = curve;
+     const oscs: OscillatorNode[] = [];
+-    const jitter = 1 + (Math.random() - 0.5) * 0.03;
++    // every vehicle has its own slightly different pitch, plus a tiny random drift per honk
++    const jitter = 1 + (((Math.max(0, vid) * 37) % 17) / 17 - 0.5) * 0.08 + (Math.random() - 0.5) * 0.012;
+     spec.freqs.forEach((f, i) => {
+       const o = ctx.createOscillator();
+       o.type = spec.wave;
+@@ -569,24 +549,23 @@ class VehicleAudio {
+     h.end = 0;
+   }
+ 
+-  /** another vehicle honks: pattern of `toots` short notes, positional */
++  /** another vehicle honks: `toots` notes of `dur` seconds (type-specific pattern from the simulation), positional */
+   private otherHorn(req: HornReq, v: SoundVehicle | undefined) {
+-    if (!this.ctx || !v) return;
++    if (!this.ctx || ui.muted || !v) return;
+     if (this.horns.filter((h) => h.end > 0).length >= 2) return;
+     const dist = Math.hypot(v.x, v.y, v.z);
+     if (dist > 170) return;
+-    const toot = Math.min(1.5, req.dur);
+-    const kind = req.kind === "truck" || req.kind === "coach" ? req.kind : req.kind;
++    const hold = Math.min(1.8, Math.max(0.1, req.dur)) * 1000;
++    // distant horns are quieter on top of the panner's distance roll-off
++    const level = 0.9 * (1 - 0.45 * Math.min(1, dist / 170));
+     let k = 0;
+     const play = () => {
+       if (!this.ctx) return;
+-      const h = this.startHorn(kind, req.vid, { x: v.x, y: v.y, z: v.z }, 0.9);
+-      h.end = performance.now() + toot * 1000;
++      const h = this.startHorn(req.kind, req.vid, { x: v.x, y: v.y, z: v.z }, level);
++      h.end = performance.now() + hold;
+       this.horns.push(h);
+-      window.setTimeout(() => {
+-        this.releaseHorn(h, 0.07);
+-      }, toot * (req.toots > 1 ? 0.45 : 1) * 1000);
+-      if (++k < req.toots) window.setTimeout(play, toot * 0.45 * 1000 + 160);
++      window.setTimeout(() => this.releaseHorn(h, 0.07), hold);
++      if (++k < req.toots) window.setTimeout(play, hold + 110 + Math.random() * 120);
+     };
+     play();
+   }
+@@ -798,7 +777,7 @@ class VehicleAudio {
+       const veh = f.vehicles.find((x) => x.id === h.vid);
+       this.otherHorn(h, veh);
+     }
+-    if (f.overtakeHorn > 0) this.honk(2);
++    if (f.overtakeHorn > 0) this.honk(f.overtakeHorn);
+     // other-vehicle horns follow their vehicle
+     for (let i = this.horns.length - 1; i >= 0; i--) {
+       const h = this.horns[i];
+@@ -813,7 +792,6 @@ class VehicleAudio {
+         h.pan.positionZ.value = veh.z;
+       }
+     }
+-    if (this.playerHorn && performance.now() - this.hornSince > 4500) this.hornUp();
+   }
+ 
+   private updateTraffic(f: AudioFrame, t: number, dt: number) {
+@@ -919,7 +897,6 @@ class VehicleAudio {
+   dispose() {
+     for (const vo of this.voices.values()) this.killVoice(vo);
+     this.voices.clear();
+-    this.hornUp();
+   }
+ }
+ 
+diff --git a/tests/e2e/v7-ui.mjs b/tests/e2e/v7-ui.mjs
+new file mode 100644
+index 0000000..28b0cbc
+--- /dev/null
++++ b/tests/e2e/v7-ui.mjs
+@@ -0,0 +1,139 @@
++/**
++ * V7 browser checks (headless Chromium, software WebGL): layouts on mobile / tablet / desktop, no emojis in the rendered pages,
++ * no horn control, live bus speed (open road vs congestion), automatic horn activity, seat selection + booking dialog, admin login.
++ *
++ *   PW_DIR=/path/with/playwright BASE=http://localhost:3000 ADMIN_USER=... ADMIN_PASS=... OUT=/tmp/shots node tests/e2e/v7-ui.mjs
++ */
++import { createRequire } from "node:module";
++import fs from "node:fs";
++const req = createRequire((process.env.PW_DIR ?? process.cwd()) + "/");
++const { chromium } = req("playwright");
++const BASE = process.env.BASE ?? "http://localhost:3000";
++const OUT = process.env.OUT ?? "/tmp/shots";
++fs.mkdirSync(OUT, { recursive: true });
++const EMOJI = /\p{Extended_Pictographic}|\uFE0F/u;
++const log = (...a) => console.log(...a);
++const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
++
++const browser = await chromium.launch({ args: ["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist", "--autoplay-policy=no-user-gesture-required"] });
++const VIEWPORTS = [
++  { name: "mobile", width: 390, height: 844, isMobile: true, hasTouch: true, deviceScaleFactor: 2 },
++  { name: "tablet", width: 820, height: 1180, isMobile: true, hasTouch: true },
++  { name: "desktop", width: 1366, height: 768 },
++];
++const errors = [];
++
++async function coverage(page) {
++  // share of the viewport covered by interactive HUD panels (union of their bounding boxes, rasterised)
++  return page.evaluate(() => {
++    const W = innerWidth, H = innerHeight;
++    const cell = 6, cols = Math.ceil(W / cell), rows = Math.ceil(H / cell);
++    const g = new Uint8Array(cols * rows);
++    for (const el of document.querySelectorAll(".pointer-events-auto, [class*='glass']")) {
++      const r = el.getBoundingClientRect();
++      if (r.width < 4 || r.height < 4) continue;
++      for (let y = Math.max(0, Math.floor(r.top / cell)); y < Math.min(rows, Math.ceil(r.bottom / cell)); y++)
++        for (let x = Math.max(0, Math.floor(r.left / cell)); x < Math.min(cols, Math.ceil(r.right / cell)); x++) g[y * cols + x] = 1;
++    }
++    let n = 0; for (const v of g) n += v;
++    return Math.round((n / g.length) * 1000) / 10;
++  });
++}
++
++for (const vp of VIEWPORTS.filter((v) => !process.env.ONLY || process.env.ONLY.split(",").includes(v.name))) {
++  const ctx = await browser.newContext({ viewport: { width: vp.width, height: vp.height }, isMobile: vp.isMobile, hasTouch: vp.hasTouch, deviceScaleFactor: vp.deviceScaleFactor ?? 1 });
++  const page = await ctx.newPage();
++  page.on("pageerror", (e) => errors.push(`${vp.name}: ${e.message}`));
++  await page.addInitScript(() => {
++    window.__KT_DEBUG = {};
++    window.__horns = 0;
++    const AC = window.AudioContext || window.webkitAudioContext;
++    if (AC) {
++      const o = AC.prototype.createWaveShaper; // only the horn voices use a wave shaper
++      AC.prototype.createWaveShaper = function () { window.__horns++; return o.call(this); };
++    }
++  });
++  log(`\n=== ${vp.name} ${vp.width}x${vp.height}`);
++
++  // ---------- landing ----------
++  await page.goto(BASE + "/#/", { waitUntil: "load" });
++  await sleep(4000);
++  let text = await page.evaluate(() => document.body.innerText);
++  log("landing: emoji in text =", EMOJI.test(text), "| overflow-x =", await page.evaluate(() => document.documentElement.scrollWidth > innerWidth));
++  await page.screenshot({ path: `${OUT}/${vp.name}-landing.png`, timeout: 120000 });
++
++  // ---------- booking / explore ----------
++  await page.goto(BASE + "/#/book", { waitUntil: "load" });
++  await page.waitForSelector('[data-testid="speed"]', { timeout: 120000 });
++  await sleep(1500);
++  text = await page.evaluate(() => document.body.innerText);
++  const html = await page.content();
++  log("book: emoji =", EMOJI.test(text) || EMOJI.test(html.replace(/<script[\s\S]*?<\/script>/g, "")), "| horn control present =", /horn/i.test(text) || (await page.$$('[aria-label*="horn" i]')).length > 0);
++  log("book: UI overlay covers", await coverage(page), "% of the viewport (rest is the 3D scene)");
++  await page.screenshot({ path: `${OUT}/${vp.name}-book-overview.png`, timeout: 120000 });
++
++  if (vp.name === "desktop") {
++    // key H must not do anything any more
++    await page.keyboard.press("h");
++    // speed: open road, then congestion, then open again
++    const sample = async (label, jump, secs) => {
++      await page.evaluate((j) => (window.__KT_JUMP = j), jump);
++      const vs = [];
++      const t0 = Date.now();
++      while (Date.now() - t0 < secs * 1000) {
++        await sleep(1000);
++        const st = await page.evaluate(() => window.__KT_DEBUG.state);
++        if (st) vs.push([Math.round(st.u), +(st.v * 3.6).toFixed(0), +st.jam.toFixed(2), Math.round(st.gap)]);
++      }
++      log(label, "samples [offset m, km/h, jam, gap m]:", JSON.stringify(vs.slice(-12)));
++      return vs;
++    };
++    await page.mouse.click(600, 400); // user gesture so the audio engine starts
++    await sample("open road (600 m)", 600, 40);
++    await page.screenshot({ path: `${OUT}/desktop-open-road.png`, timeout: 120000 });
++    const h0 = await page.evaluate(() => window.__horns);
++    await sample("Khulna congestion (3000 m)", 3000, 60);
++    await page.screenshot({ path: `${OUT}/desktop-congestion.png`, timeout: 120000 });
++    log("horn voices started automatically in congestion test:", (await page.evaluate(() => window.__horns)) - h0, "(0 if the audio context could not start in this headless browser)");
++    await sample("clear road again (3900 m)", 3900, 40);
++  }
++
++  // ---------- seat selection via the 2D map, then the in-seat view + booking dialog ----------
++  await page.getByRole("button", { name: "Seat map" }).click();
++  await sleep(500);
++  await page.screenshot({ path: `${OUT}/${vp.name}-map.png`, timeout: 120000 });
++  const seatBtn = page.getByRole("button", { name: /^Seat C2, available/ });
++  await seatBtn.click();
++  await sleep(500);
++  await page.screenshot({ path: `${OUT}/${vp.name}-seat-selected.png`, timeout: 120000 });
++  await page.getByRole("button", { name: /Preview/ }).click();
++  await sleep(6000);
++  log("in-seat: UI overlay covers", await coverage(page), "%");
++  await page.screenshot({ path: `${OUT}/${vp.name}-in-seat.png`, timeout: 120000 });
++  await page.getByRole("button", { name: /^Book$/ }).click();
++  await sleep(800);
++  await page.screenshot({ path: `${OUT}/${vp.name}-booking-modal.png`, timeout: 120000 });
++  text = await page.evaluate(() => document.body.innerText);
++  log("booking modal: emoji =", EMOJI.test(text));
++  await ctx.close();
++}
++
++// ---------- admin ----------
++if (process.env.ADMIN_USER) {
++  const ctx = await browser.newContext({ viewport: { width: 1366, height: 768 } });
++  const page = await ctx.newPage();
++  page.on("pageerror", (e) => errors.push(`admin: ${e.message}`));
++  await page.goto(BASE + "/#/admin", { waitUntil: "load" });
++  await sleep(1500);
++  await page.screenshot({ path: `${OUT}/admin-login.png`, timeout: 120000 });
++  await page.locator("input").first().fill(process.env.ADMIN_USER);
++  await page.locator('input[type="password"]').fill(process.env.ADMIN_PASS);
++  await page.locator("form button.btn-gold").click();
++  await sleep(3000);
++  const text = await page.evaluate(() => document.body.innerText);
++  log("\nadmin dashboard: emoji =", EMOJI.test(text), "| shows bookings table =", /Passenger|Seat/i.test(text));
++  await page.screenshot({ path: `${OUT}/admin-dashboard.png`, fullPage: true, timeout: 120000 });
++  await ctx.close();
++}
++await browser.close();
++log("\npage errors:", errors.length ? errors : "none");
+diff --git a/tests/sim/speed-and-horns.ts b/tests/sim/speed-and-horns.ts
+new file mode 100644
+index 0000000..b65f8c8
+--- /dev/null
++++ b/tests/sim/speed-and-horns.ts
+@@ -0,0 +1,63 @@
++/**
++ * Headless simulation of the traffic-aware bus model (no WebGL needed).
++ *   npx tsx tests/sim/speed-and-horns.ts [rootDir]        rootDir defaults to the current project; point it at an older checkout to compare.
++ * Reports the bus speed on open road / in congestion / after the congestion clears, and how many horns the simulation produced.
++ */
++import * as THREE from "three";
++import path from "node:path";
++import { pathToFileURL } from "node:url";
++
++const root = path.resolve(process.argv[2] ?? ".");
++const w = (f: string) => pathToFileURL(path.join(root, "src/components/three/world", f + ".ts")).href;
++
++async function main() {
++  const { TrafficSystem } = await import(w("traffic"));
++  const { createMotion } = await import(w("types"));
++  const { createBend, fillBend, trafficAt } = await import(w("route"));
++  const cfg = await import(w("config"));
++  const tiers: [string, number][] = [["low", cfg.QUALITY.low.traffic], ["medium", cfg.QUALITY.medium.traffic], ["high", cfg.QUALITY.high.traffic]];
++  const cruise = cfg.BUS_SPEED as number;
++  for (const [tier, cap] of tiers) {
++    const tr = new TrafficSystem(cap, new THREE.MeshBasicMaterial(), 0);
++    const m = createMotion(0);
++    m.playing = true;
++    m.cruise = cruise;
++    const bend = createBend();
++    const dt = 1 / 30;
++    const T = 1300;
++    const open: number[] = [], jam: number[] = [], recov: number[] = [], all: number[] = [];
++    const horns: Record<string, number> = {};
++    let busHorns = 0, minGap = 999, lastJam = 0, sinceClear = 1e9;
++    let overtakes = 0, prevLat = 0;
++    for (let t = 0; t < T; t += dt) {
++      fillBend(bend, m.offset, tr.lat, tr.yaw);
++      tr.update(dt, m, 0, bend);
++      for (const h of tr.horns) horns[h.kind] = (horns[h.kind] ?? 0) + 1;
++      tr.horns.length = 0;
++      if (tr.busHorn > 0) { busHorns++; tr.busHorn = 0; }
++      if (prevLat < 1 && tr.lat >= 1) overtakes++;
++      prevLat = tr.lat;
++      minGap = Math.min(minGap, tr.minGap());
++      if (t < 20) continue; // acceleration from rest
++      const z = trafficAt(m.offset);
++      const kmh = m.v * 3.6;
++      all.push(kmh);
++      if (z.jam > 0.55) { jam.push(kmh); sinceClear = 0; }
++      else {
++        sinceClear += dt;
++        if (z.jam < 0.05 && m.gap > 150) open.push(kmh);
++        if (sinceClear > 0 && sinceClear < 40 && lastJam > 0.55 === false) recov.push(kmh);
++      }
++      lastJam = z.jam;
++    }
++    const avg = (a: number[]) => (a.length ? (a.reduce((x, y) => x + y, 0) / a.length).toFixed(1) : "n/a");
++    const mx = (a: number[]) => (a.length ? Math.max(...a).toFixed(1) : "n/a");
++    console.log(`[${tier}, ${cap} vehicles, cruise ${cruise} m/s = ${(cruise * 3.6).toFixed(0)} km/h]`);
++    console.log(`  open road (no vehicle within 150 m): avg ${avg(open)} km/h, max ${mx(open)}  (${open.length} samples)`);
++    console.log(`  congestion (jam > 0.55):             avg ${avg(jam)} km/h  (${jam.length} samples)`);
++    console.log(`  40 s after congestion clears:        avg ${avg(recov)} km/h`);
++    console.log(`  whole journey average:               ${avg(all)} km/h, bus overtakes: ${overtakes}, min bumper gap ${minGap} m`);
++    console.log(`  horns in ${T} s: bus ${busHorns}, others ${JSON.stringify(horns)}`);
++  }
++}
++void main();
+-- 
+2.39.5
+

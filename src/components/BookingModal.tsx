@@ -1,5 +1,7 @@
 "use client";
 
+import { X } from "lucide-react";
+
 import { useEffect, useRef, useState } from "react";
 import { type Gender, type SeatDef } from "@/lib/layout";
 import { GenderPicker } from "./GenderPicker";
@@ -88,7 +90,7 @@ export function BookingModal({
             <p className="mt-0.5 text-xs text-slate-400">{seat.description}</p>
           </div>
           <button type="button" onClick={onClose} disabled={busy} className="btn btn-ghost btn-sm" aria-label="Close">
-            ✕
+            <X className="h-4 w-4" aria-hidden />
           </button>
         </div>
 

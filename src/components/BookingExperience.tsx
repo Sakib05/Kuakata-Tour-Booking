@@ -2,9 +2,10 @@
 
 import { dynamic, Link, useRouter } from "@/lib/nav";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Box, Bus, ChevronLeft, ChevronRight, Eye, House, Map as MapIcon, MousePointerClick, ScanEye, Ticket, Undo2, Volume2, VolumeX, X, type LucideIcon } from "lucide-react";
 import { JourneyAudio } from "@/lib/audio";
 import { getVehicleAudio, useAudioUi } from "@/lib/vehicleAudio";
-import { buildLayout, DEFAULT_CONFIG, type Gender, type SeatStatus } from "@/lib/layout";
+import { buildLayout, DEFAULT_CONFIG, STATUS_COLORS, type Gender, type SeatStatus } from "@/lib/layout";
 import { useSeats } from "@/lib/useSeats";
 import { hasWebGL } from "@/lib/webgl";
 import { BookingModal } from "./BookingModal";
@@ -20,21 +21,21 @@ const BusCanvas = dynamic(() => import("./three/BusCanvas"), { ssr: false });
 const SCENERY = "journey" as const;
 
 // Outside the bus (full-bus overview) camera angles — all reachable from the single "Camera View" menu.
-const PRESETS: { id: PresetName; label: string; icon: string }[] = [
-  { id: "default", label: "3D view", icon: "🧊" },
-  { id: "top", label: "Top", icon: "⬆️" },
-  { id: "left", label: "Left", icon: "⬅️" },
-  { id: "right", label: "Right", icon: "➡️" },
-  { id: "front", label: "Front", icon: "🚌" },
-  { id: "rear", label: "Rear", icon: "🔙" },
+const PRESETS: { id: PresetName; label: string; icon: LucideIcon }[] = [
+  { id: "default", label: "3D view", icon: Box },
+  { id: "top", label: "Top", icon: ArrowUp },
+  { id: "left", label: "Left", icon: ArrowLeft },
+  { id: "right", label: "Right", icon: ArrowRight },
+  { id: "front", label: "Front", icon: Bus },
+  { id: "rear", label: "Rear", icon: ArrowDown },
 ];
 
 // Seat (first-person) camera angles — same single menu while experiencing a seat.
-const VIEWS: { id: ViewName; label: string; icon: string }[] = [
-  { id: "front", label: "Front", icon: "👀" },
-  { id: "left", label: "Left window", icon: "◀️" },
-  { id: "right", label: "Right window", icon: "▶️" },
-  { id: "interior", label: "Look back", icon: "🔙" },
+const VIEWS: { id: ViewName; label: string; icon: LucideIcon }[] = [
+  { id: "front", label: "Front", icon: ScanEye },
+  { id: "left", label: "Left window", icon: ArrowLeft },
+  { id: "right", label: "Right window", icon: ArrowRight },
+  { id: "interior", label: "Look back", icon: Undo2 },
 ];
 
 const NO_GENDERS: Record<string, Gender> = {};
@@ -184,12 +185,11 @@ export function BookingExperience() {
           {ready && <JourneyHud />}
         </div>
       ) : (
-        <div className="absolute inset-0 overflow-y-auto bg-gradient-to-b from-ink-2 to-ink px-4 pb-80 pt-28">
-          {!webgl && (
-            <p className="mx-auto mb-5 max-w-md rounded-xl border border-gold/30 bg-gold/10 p-3 text-center text-xs text-gold-soft">
-              3D graphics are not available on this device, so here is the 2D seat map. Booking works exactly the same.
-            </p>
-          )}
+        <div className="absolute inset-0 overflow-y-auto bg-gradient-to-b from-ink-2 to-ink px-4 pb-52 pt-[4.5rem] sm:pt-24">
+          {!webgl && <p className="mx-auto mb-4 max-w-md rounded-lg border border-white/10 bg-white/5 p-2.5 text-center text-xs text-slate-300">3D is not available on this device. Showing the 2D seat map.</p>}
+          <div className="mx-auto mb-3 w-fit">
+            <Legend />
+          </div>
           <SeatMap2D config={config} booked={booked ?? []} genders={genders} selected={selected} onPick={onPick} />
         </div>
       )}
@@ -198,74 +198,83 @@ export function BookingExperience() {
       <div className="pointer-events-none absolute inset-x-0 top-0 z-20 p-3 pt-[max(0.75rem,env(safe-area-inset-top))] sm:p-5">
         <div className="flex items-start justify-between gap-2">
           {inSeat ? (
-            <button onClick={exitSeat} className="pointer-events-auto btn btn-gold">
-              <span aria-hidden>←</span> Back to full bus
+            <button onClick={exitSeat} className="pointer-events-auto btn btn-gold !min-h-11 !px-4" aria-label="Back to full bus">
+              <ArrowLeft className="h-4 w-4" aria-hidden />
+              <span>Back</span>
             </button>
           ) : (
-            <Link href="/" className="pointer-events-auto glass inline-flex min-h-11 items-center gap-2 rounded-full px-4 text-sm font-semibold text-white">
-              <span aria-hidden>←</span>
-              <span className="font-display tracking-[0.14em]">KUAKATA 2026</span>
+            <Link href="/" aria-label="Back to home" className="pointer-events-auto glass inline-flex h-11 items-center gap-2 rounded-full px-3.5 text-sm font-semibold text-white sm:px-4">
+              <ArrowLeft className="h-[18px] w-[18px]" aria-hidden />
+              <span className="hidden font-display tracking-[0.14em] sm:inline">KUAKATA 2026</span>
             </Link>
           )}
           <div className="pointer-events-auto flex items-center gap-2">
-            <div className="glass hidden items-center gap-3 rounded-full px-4 py-2.5 text-xs font-semibold sm:flex">
-              <span className="text-[#5fd99a]">● {free} free</span>
-              <span className="text-[#ff8a8a]">● {Math.max(0, total - free)} booked</span>
-            </div>
             {inSeat ? (
-              <button onClick={toggleMute} className="btn btn-ghost glass" aria-pressed={muted} aria-label={muted ? "Unmute sound" : "Mute sound"}>
-                {muted ? "🔇 Muted" : "🔊 Sound"}
+              <button onClick={toggleMute} className="glass grid h-11 w-11 place-items-center rounded-full text-white" aria-pressed={muted} aria-label={muted ? "Unmute sound" : "Mute sound"}>
+                {muted ? <VolumeX className="h-[18px] w-[18px]" aria-hidden /> : <Volume2 className="h-[18px] w-[18px]" aria-hidden />}
               </button>
             ) : (
-              webgl && (
-                <div className="glass flex rounded-full p-1">
-                  {(["3d", "map"] as const).map((m) => (
-                    <button
-                      key={m}
-                      onClick={() => setViewMode(m)}
-                      className={`rounded-full px-4 py-2 text-xs font-bold uppercase tracking-wider transition ${viewMode === m ? "bg-gold text-[#1a1405]" : "text-slate-300"}`}
-                    >
-                      {m === "3d" ? "3D" : "Map"}
-                    </button>
-                  ))}
-                </div>
-              )
+              <>
+                {showCanvas && (
+                  <ViewMenu
+                    options={PRESETS}
+                    active={preset.name}
+                    onSelect={(id) => setPreset((c) => ({ name: id, n: c.n + 1 }))}
+                    toggles={[
+                      {
+                        id: "roof",
+                        icon: ghost ? House : Eye,
+                        label: ghost ? "Roof: make solid" : "Roof: make see-through",
+                        checked: ghost,
+                        onToggle: () => setGhost((g) => !g),
+                      },
+                    ]}
+                    align="right"
+                  />
+                )}
+                {webgl && (
+                  <div className="glass flex h-11 items-center rounded-full p-1" role="group" aria-label="View mode">
+                    {(["3d", "map"] as const).map((m) => (
+                      <button
+                        key={m}
+                        onClick={() => setViewMode(m)}
+                        aria-pressed={viewMode === m}
+                        aria-label={m === "3d" ? "3D view" : "Seat map"}
+                        className={`inline-flex h-9 items-center gap-1.5 rounded-full px-3 text-xs font-semibold transition ${viewMode === m ? "bg-gold text-[#1a1405]" : "text-slate-300"}`}
+                      >
+                        {m === "3d" ? <Box className="h-4 w-4" aria-hidden /> : <MapIcon className="h-4 w-4" aria-hidden />}
+                        <span className="hidden sm:inline">{m === "3d" ? "3D" : "Map"}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </>
             )}
           </div>
         </div>
-
-        {!inSeat && (
-          <div className="mt-3 space-y-2">
-            {showCanvas && (
-              <div className="pointer-events-auto">
-                <ViewMenu
-                  options={PRESETS}
-                  active={preset.name}
-                  onSelect={(id) => setPreset((c) => ({ name: id, n: c.n + 1 }))}
-                  toggles={[
-                    {
-                      id: "roof",
-                      icon: ghost ? "🏠" : "🔍",
-                      label: ghost ? "Roof: make solid" : "Roof: make see-through",
-                      checked: ghost,
-                      onToggle: () => setGhost((g) => !g),
-                    },
-                  ]}
-                />
-              </div>
-            )}
-            <div className="glass pointer-events-auto inline-block rounded-2xl px-3 py-2">
-              <Legend />
-            </div>
-          </div>
-        )}
       </div>
+
+      {/* availability (always visible, compact) */}
+      {!inSeat && showCanvas && (
+        <div className="glass pointer-events-none absolute right-3 top-[3.75rem] z-20 flex h-10 items-center gap-3 rounded-full px-3.5 text-xs font-semibold sm:right-5 sm:top-[4.75rem]" aria-label={`${free} seats available, ${Math.max(0, total - free)} booked`}>
+          <span className="inline-flex items-center gap-1.5 text-white">
+            <span className="h-2.5 w-2.5 rounded-[3px]" style={{ background: STATUS_COLORS.available }} />
+            {free}
+            <span className="hidden font-medium text-slate-400 sm:inline">available</span>
+          </span>
+          <span className="inline-flex items-center gap-1.5 text-white">
+            <span className="h-2.5 w-2.5 rounded-[3px]" style={{ background: STATUS_COLORS.booked }} />
+            {Math.max(0, total - free)}
+            <span className="hidden font-medium text-slate-400 sm:inline">booked</span>
+          </span>
+        </div>
+      )}
 
       {/* ------------------------------ toast ------------------------------ */}
       {toast && (
         <div
           role="status"
-          className={`sheet-in pointer-events-none absolute left-1/2 top-[7.5rem] z-40 w-[min(92vw,26rem)] -translate-x-1/2 rounded-2xl border px-4 py-3 text-center text-sm font-medium shadow-2xl backdrop-blur ${toast.tone === "error" ? "border-red-400/50 bg-red-950/80 text-red-100" : "border-white/20 bg-ink-2/90 text-white"}`}
+          className={`sheet-in pointer-events-none absolute left-1/2 top-[6.6rem] z-40 w-[min(92vw,24rem)] -translate-x-1/2 rounded-xl border px-4 py-2.5 text-center text-sm font-medium shadow-xl backdrop-blur sm:top-[7.4rem] ${toast.tone === "error" ? "border-red-400/40 bg-red-950/85 text-red-100" : "border-white/15 bg-ink-2/90 text-white"}`}
         >
           {toast.msg}
         </div>
@@ -273,76 +282,58 @@ export function BookingExperience() {
 
       {/* ------------------------------ bottom panel ------------------------------ */}
       <div className="pointer-events-none absolute inset-x-0 bottom-0 z-20 p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:p-5">
-        <div className="mx-auto max-w-xl md:mx-0 md:ml-auto">
+        <div className="mx-auto max-w-xl md:mx-0 md:ml-auto md:max-w-md">
           {!inSeat && !seat && (
-            <div className="glass sheet-in pointer-events-auto rounded-3xl px-5 py-4 text-center">
-              <p className="text-sm font-semibold text-white">Tap a green seat to select it</p>
-              <p className="mt-1 text-xs text-slate-400">
-                {showCanvas ? "Drag to rotate · pinch or scroll to zoom · red seats are already taken" : "Red seats are already taken"}
+            <div className="flex justify-center md:justify-end">
+              <p className="glass pointer-events-none inline-flex h-10 items-center gap-2 rounded-full px-4 text-xs font-semibold text-slate-200">
+                <MousePointerClick className="h-4 w-4 text-gold-soft" aria-hidden />
+                Select a green seat
               </p>
             </div>
           )}
 
           {!inSeat && seat && (
-            <div key={seat.label} className="glass sheet-in pointer-events-auto rounded-3xl p-5">
-              <div className="flex items-start justify-between gap-3">
-                <div>
-                  <p className="text-[11px] font-semibold uppercase tracking-[0.22em] text-slate-400">Selected seat</p>
-                  <h2 className="font-display text-4xl leading-none text-white">
-                    {seat.label}
-                    <span className="ml-3 align-middle rounded-full bg-seat-free/20 px-2.5 py-1 font-sans text-[11px] font-bold uppercase tracking-wider text-[#5fd99a]">
-                      Available
-                    </span>
-                  </h2>
-                  <p className="mt-2 text-sm text-slate-300">{seat.description}</p>
+            <div key={seat.label} className="glass sheet-in pointer-events-auto rounded-2xl p-3 shadow-xl sm:p-4">
+              <div className="flex items-center gap-3">
+                <div className="grid h-12 w-12 shrink-0 place-items-center rounded-xl bg-seat-selected/20 font-display text-xl font-semibold text-white ring-1 ring-seat-selected/50">{seat.label}</div>
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-sm font-semibold capitalize text-white">{seat.short}</p>
+                  <p className="text-xs font-medium text-[#5fd99a]">Available</p>
                 </div>
-                <button className="btn btn-ghost btn-sm" onClick={() => setSelected(null)} aria-label="Clear selection">
-                  ✕
+                <button className="grid h-9 w-9 shrink-0 place-items-center rounded-full text-slate-300 hover:bg-white/10" onClick={() => setSelected(null)} aria-label="Clear selection">
+                  <X className="h-4 w-4" aria-hidden />
                 </button>
               </div>
-              <div className="mt-4 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                {webgl ? (
-                  <button className="btn btn-blue" onClick={experience}>
-                    👁 Experience This Seat
+              <div className={`mt-3 grid gap-2 ${webgl ? "grid-cols-2" : "grid-cols-1"}`}>
+                {webgl && (
+                  <button className="btn btn-ghost" onClick={experience}>
+                    <Eye className="h-4 w-4" aria-hidden /> Preview
                   </button>
-                ) : (
-                  <p className="self-center text-xs text-slate-400">Seat preview needs 3D graphics.</p>
                 )}
                 <button className="btn btn-gold" onClick={() => setBooking(true)}>
-                  Confirm Booking
+                  <Ticket className="h-4 w-4" aria-hidden /> Book seat
                 </button>
               </div>
             </div>
           )}
 
           {inSeat && seat && (
-            <div className="glass sheet-in pointer-events-auto space-y-3 rounded-3xl p-4 sm:p-5">
-              <div className="flex items-center justify-between gap-3">
-                <div className="min-w-0">
-                  <p className="truncate text-[11px] font-semibold uppercase tracking-[0.2em] text-slate-400">Seat {seat.label} · {seat.short}</p>
-                  <p className="text-xs text-slate-500">Drag to look around · pinch or scroll to zoom</p>
-                </div>
-              </div>
-
-              <div className="flex items-center gap-2" role="group" aria-label="Change seat">
-                <button className="btn btn-ghost btn-sm min-w-24" onClick={() => navigate(-1)} disabled={navIndex <= 0} aria-label="Previous seat">
-                  ‹ Prev
-                </button>
-                <p className="min-w-0 flex-1 text-center text-xs font-semibold text-slate-300">
-                  <span className="font-display text-lg text-white">{seat.label}</span>
-                  <span className="ml-2 text-slate-400">
-                    {navIndex + 1} / {navSeats.length}
-                  </span>
+            <div className="glass sheet-in pointer-events-auto flex items-center gap-2 rounded-2xl p-2 shadow-xl sm:p-2.5">
+              <button className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-white/5 text-white transition hover:bg-white/10 disabled:opacity-40" onClick={() => navigate(-1)} disabled={navIndex <= 0} aria-label="Previous seat">
+                <ChevronLeft className="h-5 w-5" aria-hidden />
+              </button>
+              <div className="min-w-0 flex-1 text-center leading-tight">
+                <p className="font-display text-lg text-white">{seat.label}</p>
+                <p className="text-[11px] tabular-nums text-slate-400">
+                  {navIndex + 1} / {navSeats.length}
                 </p>
-                <button className="btn btn-ghost btn-sm min-w-24" onClick={() => navigate(1)} disabled={navIndex < 0 || navIndex >= navSeats.length - 1} aria-label="Next seat">
-                  Next ›
-                </button>
               </div>
-
-              <ViewMenu options={VIEWS} active={view.name} onSelect={(id) => setView((c) => ({ name: id, n: c.n + 1 }))} placement="up" />
-
-              <button className="btn btn-gold w-full py-3.5" onClick={() => setBooking(true)}>
-                Book Seat
+              <button className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-white/5 text-white transition hover:bg-white/10 disabled:opacity-40" onClick={() => navigate(1)} disabled={navIndex < 0 || navIndex >= navSeats.length - 1} aria-label="Next seat">
+                <ChevronRight className="h-5 w-5" aria-hidden />
+              </button>
+              <ViewMenu options={VIEWS} active={view.name} onSelect={(id) => setView((c) => ({ name: id, n: c.n + 1 }))} placement="up" compact />
+              <button className="btn btn-gold !min-h-11 shrink-0 !px-4" onClick={() => setBooking(true)}>
+                <Ticket className="h-4 w-4" aria-hidden /> Book
               </button>
             </div>
           )}

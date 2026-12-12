@@ -52,3 +52,6 @@ BASE=http://localhost:3000 ADMIN_USER=… ADMIN_PASS=… bash tests/api.sh      
 * The rate limiters are in-memory (per server instance).
 * Backup of the original project: `public/Kuakata-Tour-Booking-Original-Backup-8213ac4.zip` (git: commit `8213ac4`).
   To integrate into the original repo: `git checkout -b v4-codes-and-look-around`, unzip this project over the working tree, review `git diff`, commit.
+
+## V7 notes
+See `CHANGES_V7.md`. Horns are automatic (no horn button). Simulation test: `npx tsx tests/sim/speed-and-horns.ts`.

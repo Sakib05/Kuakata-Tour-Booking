@@ -29,6 +29,8 @@ export interface Notice {
 export interface JourneyState {
   place: PlaceInfo;
   jam: number;
+  /** bus speed in km/h, rounded to steps of 4 so React only updates on visible changes */
+  kmh: number;
   notice: Notice | null;
   qualitySetting: QualitySetting;
   quality: Quality;
@@ -43,6 +45,7 @@ let noticeN = 0;
 let state: JourneyState = {
   place: { cur: -1, next: 0, progress: 0, road: "N760", bridge: -1, inTown: false },
   jam: 0,
+  kmh: 0,
   notice: null,
   qualitySetting: "auto",
   quality: "medium",
@@ -97,12 +100,13 @@ export const journey = {
     set({ todMode: m });
   },
   /** Where the bus is on the real route (called ~4x / second; only publishes on a visible change). */
-  place(p: PlaceInfo, jam: number, notice: { kind: Notice["kind"]; i: number } | null) {
+  place(p: PlaceInfo, jam: number, notice: { kind: Notice["kind"]; i: number } | null, speed = 0) {
     const o = state.place;
     const jamBucket = Math.round(jam * 5) / 5;
     const prog = Math.round(p.progress * 400) / 400;
-    if (!notice && o.cur === p.cur && o.road === p.road && o.bridge === p.bridge && o.inTown === p.inTown && state.jam === jamBucket && Math.round(o.progress * 400) / 400 === prog) return;
-    set({ place: { ...p, progress: prog }, jam: jamBucket, ...(notice ? { notice: { n: ++noticeN, ...notice } } : {}) });
+    const kmh = Math.round((speed * 3.6) / 4) * 4;
+    if (!notice && o.cur === p.cur && o.road === p.road && o.bridge === p.bridge && o.inTown === p.inTown && state.jam === jamBucket && state.kmh === kmh && Math.round(o.progress * 400) / 400 === prog) return;
+    set({ place: { ...p, progress: prog }, jam: jamBucket, kmh, ...(notice ? { notice: { n: ++noticeN, ...notice } } : {}) });
   },
   /** Called from the render loop; only triggers React when something visible actually changed. */
   report(p: { env: EnvId; period: string; clock: string }) {

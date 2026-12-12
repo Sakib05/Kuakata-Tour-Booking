@@ -391,7 +391,7 @@ export class WorldRuntime {
     if (!notice && p.bridge !== this.lastBridge && p.bridge >= 0) notice = { kind: "bridge", i: p.bridge };
     this.lastCur = p.cur;
     this.lastBridge = p.bridge;
-    journey.place(p, m.jam, notice);
+    journey.place(p, m.jam, notice, m.v);
     const dbg = (typeof window !== "undefined" ? (window as unknown as { __KT_DEBUG?: Record<string, unknown> }).__KT_DEBUG : undefined);
     if (dbg) {
       const tr = this.traffic;

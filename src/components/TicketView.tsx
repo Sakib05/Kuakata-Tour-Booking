@@ -1,5 +1,7 @@
 "use client";
 
+import { Check, Download, Printer } from "lucide-react";
+
 import { Link } from "@/lib/nav";
 import { useEffect, useState } from "react";
 import type { TicketData } from "@/lib/types";
@@ -122,7 +124,7 @@ function drawTicket(canvas: HTMLCanvasElement, t: TicketData) {
   g.fill();
   g.fillStyle = "#fff";
   g.font = `800 18px ${sans}`;
-  g.fillText(t.status === "CONFIRMED" ? "✓ CONFIRMED" : "CANCELLED", 1215, 428);
+  g.fillText(t.status === "CONFIRMED" ? "CONFIRMED" : "CANCELLED", 1215, 428);
   g.fillStyle = "#0a1630";
   const b = bars(t.reference);
   const bw = b[b.length - 1].x + b[b.length - 1].w;
@@ -182,7 +184,7 @@ export function TicketView({ reference }: { reference: string }) {
     <div className="mx-auto w-full max-w-4xl">
       {ok && (
         <div className="no-print rise mb-8 text-center">
-          <div className="mx-auto mb-4 grid h-14 w-14 place-items-center rounded-full bg-emerald/20 text-3xl text-[#5fd99a]">✓</div>
+          <div className="mx-auto mb-4 grid h-14 w-14 place-items-center rounded-full bg-emerald/20 text-[#5fd99a]"><Check className="h-7 w-7" aria-hidden /></div>
           <h1 className="font-display text-3xl text-white sm:text-4xl">Seat {t.seatLabel} is yours, {t.passengerName.split(" ")[0]}.</h1>
           <p className="mt-2 text-sm text-slate-400">Your booking is confirmed. Save or print your ticket and keep the reference handy.</p>
         </div>
@@ -225,7 +227,7 @@ export function TicketView({ reference }: { reference: string }) {
             <p className="text-[11px] font-bold uppercase tracking-[0.25em] text-[#8a7d58]">Seat</p>
             <p className="font-display text-7xl font-bold leading-none sm:text-8xl">{t.seatLabel}</p>
             <span className={`mt-4 inline-block rounded-full px-4 py-1.5 text-xs font-extrabold tracking-wider text-white ${ok ? "bg-emerald" : "bg-seat-booked"}`}>
-              {ok ? "✓ CONFIRMED" : "CANCELLED"}
+              {ok && <Check className="mr-1 inline h-3.5 w-3.5 -translate-y-px" aria-hidden />}{ok ? "CONFIRMED" : "CANCELLED"}
             </span>
             <svg viewBox={`0 0 ${bw} 40`} preserveAspectRatio="none" className="mx-auto mt-5 h-14 w-full max-w-[220px]" aria-hidden>
               {b.map((bar, i) => (
@@ -240,10 +242,10 @@ export function TicketView({ reference }: { reference: string }) {
 
       <div className="no-print mt-8 flex flex-wrap justify-center gap-3">
         <button onClick={download} className="btn btn-gold">
-          ⬇ Download ticket (PNG)
+          <Download className="h-4 w-4" aria-hidden /> Download ticket (PNG)
         </button>
         <button onClick={() => window.print()} className="btn btn-ghost">
-          🖨 Print / Save as PDF
+          <Printer className="h-4 w-4" aria-hidden /> Print / Save as PDF
         </button>
         <Link href="/" className="btn btn-ghost">
           Home

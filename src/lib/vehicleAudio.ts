@@ -8,8 +8,9 @@
  *  - Traffic: every close vehicle gets its own positional voice (HRTF/equal-power PannerNode, inverse-distance
  *    attenuation, air-absorption low-pass, manual Doppler, pass-by "whoosh"), with different engines for cars, SUVs,
  *    trucks, coaches, motorcycles and CNG auto-rickshaws.
- *  - Horns: the player's air horn (hold to sound), plus other vehicles' horns that differ per vehicle type, are positional,
- *    rate-limited and never stack beyond two at once.
+ *  - Horns: fully automatic (there is no horn button). The simulation decides when the player's bus and the other vehicles
+ *    honk (overtaking, slow / small vehicles ahead, cut-ins, queues; more often in congestion). Each vehicle type has its own
+ *    horn, other vehicles' horns are positional with distance volume / air absorption, and never stack beyond two at once.
  *  - Mixing: sub-buses -> cabin low-pass -> master -> compressor/limiter, mute + volume, smooth fades.
  *  - Mobile: the AudioContext is only created / resumed inside a user gesture (pointerdown / touchend / keydown / click).
  */
@@ -43,11 +44,10 @@ export interface AudioUiState {
   muted: boolean;
   volume: number;
   ready: boolean;
-  horn: boolean;
 }
 
 const LS = "kuakata.audio.v2";
-let ui: AudioUiState = { muted: false, volume: 0.8, ready: false, horn: false };
+let ui: AudioUiState = { muted: false, volume: 0.8, ready: false };
 const subs = new Set<() => void>();
 const emit = () => subs.forEach((f) => f());
 const setUi = (p: Partial<AudioUiState>) => {
@@ -225,9 +225,6 @@ class VehicleAudio {
   private surfGain!: GainNode;
   private voices = new Map<number, Voice>();
   private horns: HornVoice[] = [];
-  private playerHorn: HornVoice | null = null;
-  private hornHeld = false;
-  private hornSince = 0;
   private initStarted = false;
   private listenGain = 0.3;
   private active = true;
@@ -265,12 +262,6 @@ class VehicleAudio {
       if (!this.ctx) return;
       if (document.hidden) void this.ctx.suspend();
       else if (this.active) void this.ctx.resume();
-    });
-    window.addEventListener("keydown", (e) => {
-      if ((e.key === "h" || e.key === "H") && !e.repeat && !(e.target as HTMLElement | null)?.closest?.("input,textarea,select")) this.hornDown();
-    });
-    window.addEventListener("keyup", (e) => {
-      if (e.key === "h" || e.key === "H") this.hornUp();
     });
   }
 
@@ -477,36 +468,22 @@ class VehicleAudio {
 
   /* ---------------- horns ---------------- */
 
-  hornDown() {
-    if (this.hornHeld) return;
-    this.hornHeld = true;
-    this.hornSince = performance.now();
-    setUi({ horn: true });
-    void this.unlock().then(() => {
-      if (this.hornHeld && !this.playerHorn) this.playerHorn = this.startHorn("player", -1, null, 0.62);
-    });
-  }
-  hornUp() {
-    if (!this.hornHeld) return;
-    this.hornHeld = false;
-    setUi({ horn: false });
-    if (this.playerHorn) {
-      this.releaseHorn(this.playerHorn, 0.14);
-      this.playerHorn = null;
-    }
-  }
-  /** Quick programmatic honk of the player's horn (e.g. before overtaking). */
+  /**
+   * The player's own horn. Only ever called by the simulation (traffic.ts decides when it is appropriate), never by a UI control.
+   * `toots` short notes of slightly different length so consecutive honks do not sound identical.
+   */
   honk(toots: number) {
-    if (!this.ctx || ui.muted || this.playerHorn) return;
-    const ctx = this.ctx;
-    for (let i = 0; i < toots; i++) {
+    if (!this.ctx || ui.muted) return;
+    let at = 0;
+    for (let i = 0; i < Math.min(3, toots); i++) {
+      const len = 0.2 + Math.random() * 0.22 + (i === toots - 1 && toots > 1 ? 0.12 : 0);
       window.setTimeout(() => {
-        if (this.hornHeld || !this.ctx) return;
+        if (!this.ctx) return;
         const h = this.startHorn("player", -1, null, 0.5);
-        window.setTimeout(() => this.releaseHorn(h, 0.08), 240);
-      }, i * 420);
+        window.setTimeout(() => this.releaseHorn(h, 0.08), len * 1000);
+      }, at * 1000);
+      at += len + 0.13 + Math.random() * 0.1;
     }
-    void ctx;
   }
 
   private startHorn(kind: string, vid: number, pos: { x: number; y: number; z: number } | null, level: number): HornVoice {
@@ -516,7 +493,9 @@ class VehicleAudio {
     gain.gain.value = 0;
     const lp = ctx.createBiquadFilter();
     lp.type = "lowpass";
-    lp.frequency.value = spec.lp;
+    // air absorption: distant horns lose their high end (volume itself follows the PannerNode's distance model)
+    const dist = pos ? Math.hypot(pos.x, pos.y, pos.z) : 0;
+    lp.frequency.value = spec.lp / (1 + dist / 70);
     const sat = ctx.createWaveShaper();
     const curve = new Float32Array(256);
     for (let i = 0; i < 256; i++) {
@@ -525,7 +504,8 @@ class VehicleAudio {
     }
     sat.curve = curve;
     const oscs: OscillatorNode[] = [];
-    const jitter = 1 + (Math.random() - 0.5) * 0.03;
+    // every vehicle has its own slightly different pitch, plus a tiny random drift per honk
+    const jitter = 1 + (((Math.max(0, vid) * 37) % 17) / 17 - 0.5) * 0.08 + (Math.random() - 0.5) * 0.012;
     spec.freqs.forEach((f, i) => {
       const o = ctx.createOscillator();
       o.type = spec.wave;
@@ -569,24 +549,23 @@ class VehicleAudio {
     h.end = 0;
   }
 
-  /** another vehicle honks: pattern of `toots` short notes, positional */
+  /** another vehicle honks: `toots` notes of `dur` seconds (type-specific pattern from the simulation), positional */
   private otherHorn(req: HornReq, v: SoundVehicle | undefined) {
-    if (!this.ctx || !v) return;
+    if (!this.ctx || ui.muted || !v) return;
     if (this.horns.filter((h) => h.end > 0).length >= 2) return;
     const dist = Math.hypot(v.x, v.y, v.z);
     if (dist > 170) return;
-    const toot = Math.min(1.5, req.dur);
-    const kind = req.kind === "truck" || req.kind === "coach" ? req.kind : req.kind;
+    const hold = Math.min(1.8, Math.max(0.1, req.dur)) * 1000;
+    // distant horns are quieter on top of the panner's distance roll-off
+    const level = 0.9 * (1 - 0.45 * Math.min(1, dist / 170));
     let k = 0;
     const play = () => {
       if (!this.ctx) return;
-      const h = this.startHorn(kind, req.vid, { x: v.x, y: v.y, z: v.z }, 0.9);
-      h.end = performance.now() + toot * 1000;
+      const h = this.startHorn(req.kind, req.vid, { x: v.x, y: v.y, z: v.z }, level);
+      h.end = performance.now() + hold;
       this.horns.push(h);
-      window.setTimeout(() => {
-        this.releaseHorn(h, 0.07);
-      }, toot * (req.toots > 1 ? 0.45 : 1) * 1000);
-      if (++k < req.toots) window.setTimeout(play, toot * 0.45 * 1000 + 160);
+      window.setTimeout(() => this.releaseHorn(h, 0.07), hold);
+      if (++k < req.toots) window.setTimeout(play, hold + 110 + Math.random() * 120);
     };
     play();
   }
@@ -798,7 +777,7 @@ class VehicleAudio {
       const veh = f.vehicles.find((x) => x.id === h.vid);
       this.otherHorn(h, veh);
     }
-    if (f.overtakeHorn > 0) this.honk(2);
+    if (f.overtakeHorn > 0) this.honk(f.overtakeHorn);
     // other-vehicle horns follow their vehicle
     for (let i = this.horns.length - 1; i >= 0; i--) {
       const h = this.horns[i];
@@ -813,7 +792,6 @@ class VehicleAudio {
         h.pan.positionZ.value = veh.z;
       }
     }
-    if (this.playerHorn && performance.now() - this.hornSince > 4500) this.hornUp();
   }
 
   private updateTraffic(f: AudioFrame, t: number, dt: number) {
@@ -919,7 +897,6 @@ class VehicleAudio {
   dispose() {
     for (const vo of this.voices.values()) this.killVoice(vo);
     this.voices.clear();
-    this.hornUp();
   }
 }
 

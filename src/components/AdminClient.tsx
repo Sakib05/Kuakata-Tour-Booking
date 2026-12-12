@@ -1,5 +1,7 @@
 "use client";
 
+import { Download, Mars, Venus, X } from "lucide-react";
+
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { buildLayout, DEFAULT_CONFIG, type BusConfig, type Gender } from "@/lib/layout";
 import { api, downloadBookingsCsv } from "@/lib/adminApi";
@@ -175,8 +177,8 @@ function Modal({ title, onClose, children }: { title: string; onClose: () => voi
       <div className="sheet-in max-h-[92dvh] w-full max-w-md overflow-y-auto rounded-t-3xl border border-white/10 bg-ink-2 p-6 sm:rounded-3xl" onClick={(e) => e.stopPropagation()}>
         <div className="mb-4 flex items-center justify-between">
           <h2 className="font-display text-xl text-white">{title}</h2>
-          <button className="btn btn-ghost btn-sm" onClick={onClose}>
-            ✕
+          <button className="btn btn-ghost btn-sm" onClick={onClose} aria-label="Close">
+            <X className="h-4 w-4" aria-hidden />
           </button>
         </div>
         {children}
@@ -348,7 +350,7 @@ function BookingsTab({ data, reload, note }: { data: AdminData; reload: () => vo
             + Manual reserve
           </button>
           <button className="btn btn-ghost" onClick={() => downloadBookingsCsv().catch(() => note("Export failed.", false))}>
-            ⬇ Export CSV
+            <Download className="h-4 w-4" aria-hidden /> Export CSV
           </button>
         </div>
       </div>
@@ -380,7 +382,7 @@ function BookingsTab({ data, reload, note }: { data: AdminData; reload: () => vo
               <tr key={b.id} className="border-b border-white/5 last:border-0 hover:bg-white/[0.03]">
                 <td className="px-4 py-3 font-display text-lg text-gold">{b.seatLabel}</td>
                 <td className="px-4 py-3 font-medium text-white">{b.passengerName}</td>
-                <td className="px-4 py-3">{b.gender === "female" ? "♀ Female" : "♂ Male"}</td>
+                <td className="px-4 py-3"><span className="inline-flex items-center gap-1.5">{b.gender === "female" ? <Venus className="h-4 w-4 text-pink-300" aria-hidden /> : <Mars className="h-4 w-4 text-sky-300" aria-hidden />}{b.gender === "female" ? "Female" : "Male"}</span></td>
                 <td className="px-4 py-3 text-slate-400">{b.phone ?? "—"}</td>
                 <td className="px-4 py-3 font-mono text-xs text-slate-400">{b.code ?? "Manual"}</td>
                 <td className="px-4 py-3 font-mono text-xs text-slate-400">{b.reference}</td>

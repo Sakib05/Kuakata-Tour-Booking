@@ -13,7 +13,7 @@ Re-run `node scripts/build-livery-glyphs.mjs` if the wording ever changes.
 Diesel engine (AudioWorklet; fallback oscillators) with gearbox model (audible shifts), idle lope, load; tyre / road / wind noise;
 expansion-joint thumps on bridges; air-brake hiss; per-vehicle positional voices (HRTF on desktop, equal-power on mobile) with distance
 attenuation, air-absorption low-pass, Doppler and pass-by whoosh for cars, SUVs, trucks, coaches, motorcycles, CNG auto-rickshaws;
-horns (player's air horn — hold the Horn button or **H**; other vehicles' horns per type, rate-limited, max 2 at once, more in jams);
+horns (superseded in V7: horns are now fully automatic, there is no horn button or H key);
 town / sea ambience; compressor/limiter; mute + volume (saved), smooth fades, AudioContext only created inside a user gesture, paused when the tab is hidden.
 
 ## 3. Traffic (`world/traffic.ts`)

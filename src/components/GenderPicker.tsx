@@ -1,8 +1,9 @@
+import { Mars, Venus } from "lucide-react";
 import type { Gender } from "@/lib/layout";
 
-const OPTIONS: { id: Gender; label: string; icon: string }[] = [
-  { id: "male", label: "Male", icon: "♂" },
-  { id: "female", label: "Female", icon: "♀" },
+const OPTIONS: { id: Gender; label: string; Icon: typeof Mars }[] = [
+  { id: "male", label: "Male", Icon: Mars },
+  { id: "female", label: "Female", Icon: Venus },
 ];
 
 /** Two-option passenger gender selector. Nothing is pre-selected: the passenger must choose. */
@@ -38,9 +39,7 @@ export function GenderPicker({
                   : "border-white/10 bg-white/5 text-slate-300 hover:bg-white/10"
               }`}
             >
-              <span aria-hidden className="text-lg leading-none">
-                {o.icon}
-              </span>
+              <o.Icon className="h-4 w-4" aria-hidden />
               {o.label}
             </button>
           );

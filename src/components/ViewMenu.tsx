@@ -1,17 +1,18 @@
 "use client";
 
 import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { Camera, Check, ChevronDown, type LucideIcon } from "lucide-react";
 
 export interface ViewOption<T extends string = string> {
   id: T;
   label: string;
-  icon?: string;
+  icon?: LucideIcon;
 }
 
 export interface ViewToggle {
   id: string;
   label: string;
-  icon?: string;
+  icon?: LucideIcon;
   checked: boolean;
   onToggle: () => void;
 }
@@ -27,6 +28,8 @@ export function ViewMenu<T extends string>({
   onSelect,
   toggles,
   placement = "down",
+  align,
+  compact = false,
   title = "Camera View",
   className = "",
 }: {
@@ -35,6 +38,10 @@ export function ViewMenu<T extends string>({
   onSelect: (id: T) => void;
   toggles?: ViewToggle[];
   placement?: "down" | "up";
+  /** which edge of the button the menu is anchored to (default: right for "up", left for "down") */
+  align?: "left" | "right";
+  /** icon-only button (used inside tight toolbars) */
+  compact?: boolean;
   title?: string;
   className?: string;
 }) {
@@ -75,14 +82,13 @@ export function ViewMenu<T extends string>({
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={open ? menuId : undefined}
-        className="glass inline-flex min-h-11 items-center gap-2 rounded-full px-4 text-sm font-semibold text-white transition hover:bg-white/10 active:scale-[0.97]"
+        aria-label={`${title}${current ? `: ${current.label}` : ""}`}
+        className="glass inline-flex h-11 min-w-11 items-center justify-center gap-2 rounded-full px-3 text-sm font-semibold text-white transition hover:bg-white/10 active:scale-[0.97] sm:px-4"
       >
-        <span aria-hidden>🎥</span>
-        <span>{title}</span>
-        {current && <span className="hidden max-w-[8rem] truncate text-xs font-medium text-gold-soft sm:inline">· {current.label}</span>}
-        <span aria-hidden className={`text-[10px] text-slate-400 transition-transform ${open ? (placement === "up" ? "" : "rotate-180") : placement === "up" ? "rotate-180" : ""}`}>
-          ▾
-        </span>
+        <Camera className="h-[18px] w-[18px]" aria-hidden />
+        {!compact && <span className="hidden sm:inline">{title}</span>}
+        {!compact && current && <span className="hidden max-w-[8rem] truncate text-xs font-medium text-gold-soft md:inline">{current.label}</span>}
+        <ChevronDown aria-hidden className={`${compact ? "!hidden" : "hidden"} h-3.5 w-3.5 text-slate-400 transition-transform sm:block ${open ? (placement === "up" ? "" : "rotate-180") : placement === "up" ? "rotate-180" : ""}`} />
       </button>
 
       {open && (
@@ -90,7 +96,7 @@ export function ViewMenu<T extends string>({
           id={menuId}
           role="menu"
           aria-label={title}
-          className={`sheet-in absolute left-0 z-40 w-[min(78vw,15rem)] overflow-hidden rounded-2xl border border-white/15 bg-[rgba(10,16,32,0.97)] p-1.5 shadow-2xl ${placement === "up" ? "bottom-full mb-2" : "top-full mt-2"}`}
+          className={`sheet-in absolute ${(align ?? (placement === "up" ? "right" : "left")) === "right" ? "right-0" : "left-0"} z-40 w-[min(78vw,15rem)] overflow-hidden rounded-2xl border border-white/15 bg-[rgba(10,16,32,0.97)] p-1.5 shadow-2xl ${placement === "up" ? "bottom-full mb-2" : "top-full mt-2"}`}
         >
           {options.map((o) => {
             const on = o.id === active;
@@ -106,17 +112,9 @@ export function ViewMenu<T extends string>({
                 }}
                 className={`flex min-h-11 w-full items-center gap-3 rounded-xl px-3 text-left text-sm font-semibold transition ${on ? "bg-gold/15 text-gold-soft" : "text-slate-200 hover:bg-white/10"}`}
               >
-                {o.icon && (
-                  <span aria-hidden className="w-5 text-center text-base">
-                    {o.icon}
-                  </span>
-                )}
+                {o.icon && <o.icon className="h-4 w-4 shrink-0 opacity-80" aria-hidden />}
                 <span className="flex-1">{o.label}</span>
-                {on && (
-                  <span aria-hidden className="text-gold">
-                    ✓
-                  </span>
-                )}
+                {on && <Check className="h-4 w-4 text-gold" aria-hidden />}
               </button>
             );
           })}
@@ -135,11 +133,7 @@ export function ViewMenu<T extends string>({
                   }}
                   className="flex min-h-11 w-full items-center gap-3 rounded-xl px-3 text-left text-sm font-semibold text-slate-200 transition hover:bg-white/10"
                 >
-                  {t.icon && (
-                    <span aria-hidden className="w-5 text-center text-base">
-                      {t.icon}
-                    </span>
-                  )}
+                  {t.icon && <t.icon className="h-4 w-4 shrink-0 opacity-80" aria-hidden />}
                   <span className="flex-1">{t.label}</span>
                 </button>
               ))}

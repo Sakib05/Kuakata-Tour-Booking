@@ -2,6 +2,7 @@
 
 import { dynamic, Link, useRouter } from "@/lib/nav";
 import { useEffect, useState } from "react";
+import { ArrowRight, Bus } from "lucide-react";
 import { DEFAULT_CONFIG, type Gender } from "@/lib/layout";
 import type { SeatsPayload } from "@/lib/types";
 import { useSeats } from "@/lib/useSeats";
@@ -88,36 +89,25 @@ export function LandingClient({ initial }: { initial: SeatsPayload | null }) {
               <p className="text-[10px] uppercase tracking-[0.28em] text-slate-300">Accounting Department</p>
             </div>
           </div>
-          <Link href="/book" className="book-cta pointer-events-auto" aria-label="Book your seat" onPointerEnter={prefetchBooking} onTouchStart={prefetchBooking} onFocus={prefetchBooking}>
-            <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-              <path d="M5 11V6a3 3 0 0 1 3-3h4a3 3 0 0 1 3 3v5" />
-              <path d="M3 11h14a2 2 0 0 1 2 2v3H5a2 2 0 0 1-2-2v-3Z" />
-              <path d="M7 19v2M15 19v2" />
-            </svg>
-            <span>Book Your Seat</span>
+          <Link href="/book" className="book-cta pointer-events-auto shrink-0 whitespace-nowrap" aria-label="Book your seat" onPointerEnter={prefetchBooking} onTouchStart={prefetchBooking} onFocus={prefetchBooking}>
+            <Bus className="h-4 w-4 shrink-0" aria-hidden />
+            <span>Book your seat</span>
           </Link>
         </header>
 
         <div className="pointer-events-none mt-auto px-5 pb-8 pt-[38dvh] sm:px-10 md:mt-0 md:flex md:flex-1 md:items-center md:pb-0 md:pt-0">
           <div className="max-w-xl rise">
-            <p className="mb-4 inline-flex items-center gap-2 rounded-full border border-gold/40 bg-gold/10 px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.22em] text-gold-soft">
-              <span className="h-1.5 w-1.5 rounded-full bg-gold" /> Educational Trip · Kuakata, Bangladesh
-            </p>
+            <p className="mb-4 text-[11px] font-semibold uppercase tracking-[0.24em] text-gold-soft">Educational trip · Kuakata, Bangladesh</p>
             <h1 className="font-display text-[2.6rem] font-medium leading-[1.02] tracking-tight text-white sm:text-6xl">
               Choose your seat.
               <br />
               <span className="text-gold">Feel the journey.</span>
             </h1>
-            <p className="mt-4 max-w-md text-[15px] leading-relaxed text-slate-300">
-              Step aboard a virtual coach before the trip begins. Spin it around, pick a seat, look out of your window as the
-              Bangladeshi countryside rolls by — then reserve it in seconds.
-            </p>
+            <p className="mt-4 max-w-sm text-[15px] leading-relaxed text-slate-300">Explore the coach in 3D, pick your seat and reserve it in seconds.</p>
             <div className="pointer-events-auto mt-7 flex flex-wrap items-center gap-3">
               <Link href="/book" className="btn btn-gold px-7 py-4 text-base" onPointerEnter={prefetchBooking} onTouchStart={prefetchBooking} onFocus={prefetchBooking}>
-                Explore Bus &amp; Book Seat
-                <svg viewBox="0 0 20 20" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M4 10h12M11 5l5 5-5 5" />
-                </svg>
+                Explore &amp; book a seat
+                <ArrowRight className="h-4 w-4" aria-hidden />
               </Link>
             </div>
           </div>
@@ -146,7 +136,7 @@ export function LandingClient({ initial }: { initial: SeatsPayload | null }) {
           </button>
         </form>
         <p className="text-center text-xs text-slate-500">
-          Kuakata Tour 2026 · Accounting Department · Private educational trip — not a commercial service.
+          Kuakata Tour 2026 · Accounting Department · Private educational trip
         </p>
       </footer>
     </main>

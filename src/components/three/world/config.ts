@@ -41,8 +41,13 @@ export function dominantEnv(w: number[]): EnvId {
   return ENV_IDS[b];
 }
 
-/** Nominal speed of the bus (m/s) — the traffic model is expressed relative to this. */
-export const BUS_SPEED = 20;
+/**
+ * Free-road cruising speed of the bus (m/s) = 90 km/h.
+ * History: V5 drove a constant 20 m/s; the original per-scene speeds were 11-25 m/s with the expressway at 25 m/s.
+ * V6 kept 20 m/s as the *target* but the traffic model then shaved it down even on empty roads, so the bus felt slow.
+ * 25 m/s is the original expressway cruise; the traffic model only goes below it when vehicles / queues are actually near.
+ */
+export const BUS_SPEED = 25;
 
 /* ------------------------------------------------------------------ */
 /*  Graphics quality                                                   */

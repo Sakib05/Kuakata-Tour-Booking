@@ -68,7 +68,8 @@ interface KindSet {
 }
 
 const AMAX: Record<VKind, number> = { sedan: 2.0, suv: 1.7, truck: 0.8, coach: 0.9, bike: 3.0, cng: 1.2 };
-const V0: Record<VKind, [number, number]> = { sedan: [23, 29], suv: [21, 27], truck: [12.5, 17], coach: [17, 22.5], bike: [17, 25], cng: [9, 13] };
+// desired speeds (m/s); the bus cruises at 25 so cars are faster and trucks / coaches / CNGs are what the bus overtakes
+const V0: Record<VKind, [number, number]> = { sedan: [25, 32], suv: [23, 30], truck: [13, 17.5], coach: [18, 23], bike: [19, 28], cng: [9, 13] };
 /** share of each kind per environment (city, suburb, highway, river, coast) */
 const MIX: Record<VKind, number[]> = {
   sedan: [0.3, 0.28, 0.26, 0.26, 0.3],
@@ -83,8 +84,10 @@ export class TrafficSystem {
   readonly root = new THREE.Group();
   /** horn events produced this frame (the audio system drains this) */
   readonly horns: HornEvent[] = [];
-  /** the player asked to honk (before overtaking) */
+  /** toots the player's bus sounds this frame (decided automatically by the simulation; there is no manual horn) */
   busHorn = 0;
+  private busHornCd = 8;
+  private busHornEval = 1;
   readonly veh: Veh[] = [];
   /** bus state (lateral position / yaw while overtaking) */
   lat = 0;
@@ -216,8 +219,8 @@ export class TrafficSystem {
         const kind = this.pickKind(s, lane);
         const v = this.makeVeh(kind, lane, s);
         // vehicles ahead of the bus in its own lane must not be slower than the bus at start (no instant jams)
-        v.v = Math.min(v.v0, lane === 0 ? 18 : v.v0 * 0.9);
-        if (lane === 0 && s > offset && v.v0 < 20) v.v0 = 20 + this.rnd() * 4;
+        v.v = Math.min(v.v0, lane === 0 ? 22 : v.v0 * 0.9);
+        if (lane === 0 && s > offset && v.v0 < 24) v.v0 = 24 + this.rnd() * 3;
         this.veh.push(v);
       }
     }
@@ -276,26 +279,31 @@ export class TrafficSystem {
     return true;
   }
 
+  /**
+   * Fraction of its desired speed a vehicle keeps in a congestion zone. Heavy zones (town centres) crawl and have gentle
+   * stop-and-go waves, but traffic keeps moving: even the worst jam flows at roughly 15-45 km/h instead of standing still.
+   */
   private zoneFactor(s: number, id: number, jamBias: number) {
     const z = trafficAt(s);
-    let f = 1 - 0.9 * z.jam * jamBias;
-    if (z.jam > 0.55) {
+    let f = 1 - 0.5 * z.jam * jamBias;
+    if (z.jam > 0.6) {
       // stop-and-go waves that travel backwards through the queue
       const wave = Math.sin(2 * Math.PI * (s / 140 - this.time / 22) + (id % 5) * 0.15);
-      const m = 0.1 + 0.9 * sstep(-0.35, 0.45, wave);
-      f *= lerp(1, m, clamp((z.jam - 0.55) / 0.4, 0, 1));
+      const m = 0.5 + 0.5 * sstep(-0.35, 0.45, wave);
+      f *= lerp(1, m, clamp((z.jam - 0.6) / 0.4, 0, 1));
     }
-    return Math.max(0.04, f);
+    return Math.max(0.15, f);
   }
 
-  private idm(v: number, v0: number, amax: number, jam: number, lead: Veh | null, gap: number): number {
+  /** `amax` = free-road acceleration, `aBrake` = the "comfortable" braking authority used by the interaction term. */
+  private idm(v: number, v0: number, amax: number, jam: number, lead: Veh | null, gap: number, aBrake = amax): number {
     const b = 2.4;
     let a = amax * (1 - Math.pow(v / Math.max(0.5, v0), 4));
     if (lead) {
       const s0 = 2.2 + jam * 0.6;
       const dv = v - lead.v;
-      const sStar = s0 + Math.max(0, v * 1.35 + (v * dv) / (2 * Math.sqrt(amax * b)));
-      a -= amax * Math.pow(sStar / Math.max(0.3, gap), 2);
+      const sStar = s0 + Math.max(0, v * 1.35 + (v * dv) / (2 * Math.sqrt(aBrake * b)));
+      a -= aBrake * Math.pow(sStar / Math.max(0.3, gap), 2);
     }
     return clamp(a, -9, amax);
   }
@@ -318,12 +326,17 @@ export class TrafficSystem {
     /* ----- the player's bus ----- */
     const bz = trafficAt(m.offset);
     const ahead = this.leader(bus, this.lat > 1.8 ? 1 : 0, bus, true);
-    const townSlow = 1 - 0.38 * sstep(0.3, 0.6, bz.density);
-    let v0b = m.playing ? m.cruise * townSlow * this.zoneFactor(m.offset, 0, 0.8) : 0;
+    // How much traffic is really around the bus: 0 = nothing within ~150 m ahead, 1 = a vehicle right in front.
+    // Town / jam zones only slow the bus in proportion to this, so an empty road is always driven at full cruising speed.
+    const crowd = sstep(150, 45, ahead.gap);
+    const townSlow = 1 - 0.3 * sstep(0.3, 0.65, bz.density) * Math.max(0.2, crowd);
+    const zoneRel = Math.max(crowd, sstep(0.55, 0.9, bz.jam));
+    const free = m.cruise * townSlow;
+    let v0b = m.playing ? free * lerp(1, this.zoneFactor(m.offset, 0, 0.8), zoneRel) : 0;
     if (this.latTarget > 0.5) v0b = Math.max(v0b, m.cruise * 1.12);
     let a: number;
     if (!m.playing) a = clamp((0 - m.v) * 1.6, -3.5, 0);
-    else a = this.idm(m.v, v0b, 1.15, bz.jam, ahead.w, ahead.gap);
+    else a = this.idm(m.v, v0b, 1.9, bz.jam, ahead.w, ahead.gap, 1.2);
     const prev = m.v;
     m.v = Math.max(0, m.v + a * dts);
     if (!m.playing && m.v < 0.03) m.v = 0;
@@ -334,6 +347,38 @@ export class TrafficSystem {
     m.braking = a < -1.9 && m.v > 0.5;
     bus.s = m.offset;
     bus.v = m.v;
+
+    // Automatic horn of the player's bus (no manual control): warns slow / vulnerable vehicles ahead, protests when
+    // someone cuts in or when it is stuck in a queue. Chance and frequency grow with congestion, never continuous.
+    this.busHornCd -= dt;
+    this.busHornEval -= dt;
+    if (m.playing && this.busHornEval <= 0) {
+      this.busHornEval = 0.5;
+      if (this.busHornCd <= 0 && this.busHorn === 0) {
+        let p = 0;
+        let toots = 1;
+        const w = ahead.w;
+        if (w && ahead.gap < 40 && m.v > 3) {
+          const small = w.kind === "bike" || w.kind === "cng";
+          if (small) {
+            p = 0.4;
+            toots = 2;
+          } else if (m.v - w.v > 3) p = 0.3;
+          else if (bz.jam > 0.3 && ahead.gap < 14) p = 0.06 + 0.2 * bz.jam;
+        }
+        if (w && m.v < 3 && ahead.gap < 12 && bz.jam > 0.3) p = Math.max(p, 0.08 + 0.3 * bz.jam);
+        for (const o of this.veh) {
+          if (o.dir === 1 && o.chg && o.chg.to === 0 && o.chg.from !== 0 && o.s - bus.s > 0 && o.s - bus.s < 30) {
+            p = Math.max(p, 0.7);
+            break;
+          }
+        }
+        if (p > 0 && this.rnd() < p) {
+          this.busHorn = toots + (this.rnd() < 0.25 ? 1 : 0);
+          this.busHornCd = lerp(30, 10, bz.jam) * (0.8 + this.rnd() * 0.6);
+        }
+      }
+    }
 
     // lane change of the bus: overtake slow leaders when the overtaking lane is free
     this.busCd -= dt;
@@ -349,12 +394,13 @@ export class TrafficSystem {
     if (m.playing && this.latT >= 1 && this.busCd <= 0 && m.v > 6) {
       if (this.latTarget === 0) {
         const ld = this.leader(bus, 0, bus, true);
-        if (ld.w && ld.gap < 36 && ld.w.v < v0b * 0.82 && bz.jam < 0.3 && ld.w.v > 1.5 && this.laneFree(bus, 1, bus, true, 14, 14)) {
+        if (ld.w && ld.gap < 75 && ld.w.v < free * 0.88 && bz.jam < 0.5 && ld.w.v > 1.5 && this.laneFree(bus, 1, bus, true, 14, 14)) {
           this.latFrom = this.lat;
           this.latTarget = LANE_XS[1];
           this.latT = 0;
-          this.busCd = 5;
-          this.busHorn++;
+          this.busCd = 4;
+          this.busHorn = Math.max(this.busHorn, 2);
+          this.busHornCd = Math.max(this.busHornCd, 7);
         } else this.busCd = 0.6;
       } else {
         let clear = true;
@@ -416,27 +462,33 @@ export class TrafficSystem {
           const fast = FAST_LANE[v.lane];
           if (v.lane === slow && ld.w && ld.gap < 22 + v.v * 0.9 && ld.w.v < v0e - 1.6 && this.laneFree(v, fast, bus, false, 10, 12)) {
             v.chg = { from: v.lane, to: fast, t: 0, dur: 2.4 };
-            if (v.dir === 1 && ld.w === bus && ld.gap < 40) this.requestHorn(v, 0.9, 1, 1);
-          } else if (v.lane === fast && v.fastT > 7 && v.v0 < 25 && this.laneFree(v, slow, bus, false, 22, 20)) {
+            if (v.dir === 1 && ld.w === bus && ld.gap < 40) this.requestHorn(v, 0);
+          } else if (v.lane === fast && v.fastT > 7 && v.v0 < 27 && this.laneFree(v, slow, bus, false, 22, 20)) {
             v.chg = { from: v.lane, to: slow, t: 0, dur: 2.6 };
-          } else if (v.lane === slow && v.v0 > 24 && !ld.w && this.rnd() < 0.015 && this.laneFree(v, fast, bus, false, 20, 16)) {
+          } else if (v.lane === slow && v.v0 > 26 && !ld.w && this.rnd() < 0.015 && this.laneFree(v, fast, bus, false, 20, 16)) {
             v.chg = { from: v.lane, to: fast, t: 0, dur: 2.6 };
           }
         }
       }
 
-      // horns: overtaking vehicles near the bus, honks in congestion, occasional greeting by oncoming trucks / coaches
+      // Automatic horns (checked about once a second per vehicle, audible range only):
+      //  overtaking vehicles that just pulled out near the bus, honks in queues, trucks / coaches greeting on the oncoming side,
+      //  CNGs and motorcycles beeping in busy streets. Everything is rate-limited and scales with congestion.
       v.hornCd -= dt;
-      if (v.hornCd <= 0 && gl <= 0) {
-        const rel = (v.s - m.offset) * v.dir;
+      if (v.hornCd <= 0) {
+        v.hornCd = 0.8 + this.rnd() * 0.6;
         const d = Math.abs(v.s - m.offset);
-        let p = 0;
-        if (z.jam > 0.3 && v.v < 4 && ld.w && ld.gap < 8) p = 0.06 * z.jam;
-        else if (v.dir === -1 && d < 90 && (v.kind === "truck" || v.kind === "coach")) p = 0.006;
-        else if (v.dir === 1 && rel < 0 && d < 40 && v.chg) p = 0.35;
-        else if (z.density > 0.45 && v.kind !== "truck") p = 0.004 * z.density;
-        if (p > 0 && this.rnd() < p * dt * 8 && d < 170) this.requestHorn(v, 0.35 + this.rnd() * 0.55, v.kind === "cng" || v.kind === "bike" ? 2 : 1 + (this.rnd() < 0.3 ? 1 : 0), 1);
-        v.hornCd = 1.2;
+        if (gl <= 0 && d < 170) {
+          const rel = (v.s - m.offset) * v.dir;
+          const small = v.kind === "cng" || v.kind === "bike";
+          let p = 0;
+          if (z.jam > 0.25 && v.v < 5 && ld.w && ld.gap < 10) p = 0.04 + 0.16 * z.jam;
+          else if (v.dir === 1 && rel < 0 && d < 40 && v.chg) p = 0.5;
+          else if (v.dir === -1 && d < 90 && (v.kind === "truck" || v.kind === "coach")) p = 0.025;
+          else if (small && z.density > 0.3) p = 0.01 + 0.035 * z.density;
+          else if (z.density > 0.4 && v.kind !== "truck") p = 0.012 * z.density;
+          if (p > 0 && this.rnd() < p) this.requestHorn(v, z.jam);
+        }
       }
     }
 
@@ -453,10 +505,36 @@ export class TrafficSystem {
     this.writeInstances(m, night, bend);
   }
 
-  private requestHorn(v: Veh, dur: number, toots: number, _p: number) {
+  /** Per-type horn character: trucks / coaches use long deep notes, cars short ones, CNGs and bikes quick beeps. */
+  private requestHorn(v: Veh, jam: number) {
     if (this.horns.length > 1) return;
-    v.hornCd = 12 + this.rnd() * 14;
-    this.hornGlobalCd = 2.2 + this.rnd() * 3.5;
+    const r = this.rnd.bind(this);
+    let dur: number;
+    let toots: number;
+    switch (v.kind) {
+      case "truck":
+        dur = 0.9 + r() * 0.8;
+        toots = r() < 0.35 ? 2 : 1;
+        break;
+      case "coach":
+        dur = 0.55 + r() * 0.5;
+        toots = r() < 0.3 ? 2 : 1;
+        break;
+      case "bike":
+        dur = 0.12 + r() * 0.14;
+        toots = 2;
+        break;
+      case "cng":
+        dur = 0.14 + r() * 0.18;
+        toots = r() < 0.4 ? 3 : 2;
+        break;
+      default:
+        dur = 0.16 + r() * 0.3;
+        toots = r() < 0.35 ? 2 : 1;
+    }
+    const busy = 1 - 0.55 * clamp(jam, 0, 1);
+    v.hornCd = (12 + r() * 14) * busy;
+    this.hornGlobalCd = (3.5 + r() * 5) * busy;
     this.horns.push({ vid: v.id, kind: v.kind, dur, toots });
   }
 

@@ -1,5 +1,7 @@
 "use client";
 
+import { ArrowUp, Mars, Venus } from "lucide-react";
+
 import { useMemo } from "react";
 import { buildLayout, rowLetter, STATUS_COLORS, type BusConfig, type Gender, type SeatDef, type SeatVisual } from "@/lib/layout";
 
@@ -19,7 +21,7 @@ export function SeatMap2D({
 }: {
   config: BusConfig;
   booked: string[];
-  /** seat -> passenger gender; booked seats show a ♂ / ♀ marker */
+  /** seat -> passenger gender; booked seats show a male / female marker */
   genders?: Record<string, Gender>;
   selected?: string | null;
   onPick?: (label: string) => void;
@@ -57,7 +59,7 @@ export function SeatMap2D({
         {s.label}
         {v === "booked" && genders?.[s.label] && (
           <span className="absolute -right-1 -top-1 grid h-4 w-4 place-items-center rounded-full bg-white text-[10px] font-black leading-none text-[#b32d2d] shadow">
-            {genders[s.label] === "female" ? "♀" : "♂"}
+            {genders[s.label] === "female" ? <Venus className="h-3 w-3" aria-hidden /> : <Mars className="h-3 w-3" aria-hidden />}
           </span>
         )}
         <span className="absolute inset-x-1 bottom-0.5 h-0.5 rounded bg-black/25" />
@@ -68,7 +70,7 @@ export function SeatMap2D({
   return (
     <div className="mx-auto w-fit rounded-3xl border border-white/10 bg-white/[0.04] p-4">
       <div className="mb-3 flex items-center justify-between gap-6 text-[10px] font-semibold uppercase tracking-widest text-slate-400">
-        <span>▲ Front</span>
+        <span className="inline-flex items-center gap-1"><ArrowUp className="h-3 w-3" aria-hidden /> Front</span>
         <span className="rounded-full border border-white/10 px-2 py-0.5">Driver</span>
       </div>
       <div className="flex flex-col gap-2">

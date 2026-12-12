@@ -19,4 +19,4 @@ export interface Motion {
   /** True while the driver is braking hard (air-brake hiss). */
   braking: boolean;
 }
-export const createMotion = (offset = 0): Motion => ({ offset, own: 0, v: 0, playing: false, cruise: 20, acc: 0, jam: 0, gap: 999, lat: 0, braking: false });
+export const createMotion = (offset = 0): Motion => ({ offset, own: 0, v: 0, playing: false, cruise: 25, acc: 0, jam: 0, gap: 999, lat: 0, braking: false });
