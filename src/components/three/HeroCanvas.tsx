@@ -6,6 +6,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { buildLayout, type BusConfig, type Gender, type SeatStatus } from "@/lib/layout";
 import { BusScene } from "./BusScene";
 import { AdaptiveQuality, SceneReady, isCoarsePointer } from "./perf";
+import { hydrateJourneyStore } from "./world/store";
 
 export default function HeroCanvas({
   config,
@@ -18,6 +19,7 @@ export default function HeroCanvas({
   genders: Record<string, Gender>;
   onReady?: () => void;
 }) {
+  hydrateJourneyStore();
   const layout = useMemo(() => buildLayout(config), [config]);
   const status = useMemo(() => {
     const m: Record<string, SeatStatus> = {};
@@ -57,7 +59,7 @@ export default function HeroCanvas({
           view={{ name: "front", n: 0 }}
           preset={{ name: "default", n: 0 }}
           playing
-          scenery="sunset"
+          scenery="journey"
           ghost={false}
           onPick={() => {}}
         />

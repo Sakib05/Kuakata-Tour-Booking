@@ -3,13 +3,13 @@
 import * as THREE from "three";
 import { useFrame, useThree } from "@react-three/fiber";
 import { memo, useEffect, useMemo, useRef } from "react";
-import { type Gender, type Layout, type SeatStatus } from "@/lib/layout";
+import { FLOOR_Y, type BusDims, type Gender, type Layout, type SeatStatus } from "@/lib/layout";
 import { Bus } from "./Bus";
 import { CameraRig, type PresetName, type ViewName } from "./CameraRig";
 import { Driver, Passengers } from "./People";
-import { isCoarsePointer } from "./perf";
 import { Seats } from "./Seats";
-import { Clouds, MODES, Scenery, Sky, Traffic, type Motion, type SceneryMode } from "./scenery";
+import { MODES, type Motion, type SceneryMode } from "./scenery";
+import { JourneyWorld } from "./world/World";
 
 export interface BusSceneProps {
   layout: Layout;
@@ -28,10 +28,20 @@ export interface BusSceneProps {
   hero?: boolean;
 }
 
+/** Hero shot starts on the coast at golden hour. */
+const HERO_START = 3900;
+const HERO_HOUR = 18.2;
+
 function MotionDriver({ motion, playing, speed }: { motion: React.MutableRefObject<Motion>; playing: boolean; speed: number }) {
   useFrame((_, dtRaw) => {
     const dt = Math.min(dtRaw, 0.08);
     const m = motion.current;
+    // QA hook: `window.__KT_JUMP = <metres>` teleports along the route (used by the automated visual tests).
+    const jump = typeof window !== "undefined" ? (window as unknown as { __KT_JUMP?: number }).__KT_JUMP : undefined;
+    if (typeof jump === "number") {
+      m.offset = jump;
+      (window as unknown as { __KT_JUMP?: number }).__KT_JUMP = undefined;
+    }
     m.playing = playing;
     const target = playing ? speed : 0;
     m.v += (target - m.v) * Math.min(1, dt * 1.6);
@@ -42,49 +52,69 @@ function MotionDriver({ motion, playing, speed }: { motion: React.MutableRefObje
   return null;
 }
 
-function Lights({ scenery, layoutKey, ghost }: { scenery: SceneryMode; layoutKey: string; ghost: boolean }) {
-  const cfg = MODES[scenery];
+/**
+ * The shadow map only holds the bus + passengers, so it is refreshed on demand (layout changes, the passengers'
+ * pop-in animation) and by the world while the sun/moon direction changes — never every frame.
+ */
+function ShadowRefresh({ layoutKey, ghost }: { layoutKey: string; ghost: boolean }) {
   const gl = useThree((s) => s.gl);
-  const dir = useMemo(() => new THREE.Vector3(...cfg.sunDir).normalize().multiplyScalar(45), [cfg]);
-  // 1024² is plenty for a 28 m shadow frustum on phones and quarters the fill cost of the shadow pass
-  const shadowRes = useMemo(() => (isCoarsePointer() ? 1024 : 2048), []);
   useEffect(() => {
     gl.shadowMap.autoUpdate = false;
     gl.shadowMap.needsUpdate = true;
-    // second pass once the passengers' pop-in animation has settled
     const id = setTimeout(() => (gl.shadowMap.needsUpdate = true), 120);
     const id2 = setTimeout(() => (gl.shadowMap.needsUpdate = true), 650);
     return () => {
       clearTimeout(id);
       clearTimeout(id2);
     };
-  }, [gl, scenery, layoutKey, ghost]);
+  }, [gl, layoutKey, ghost]);
+  return null;
+}
+
+/** Two head-lamp spot lights that fade in with the world's night factor (constant light count => no recompiles). */
+function Headlights({ dims }: { dims: BusDims }) {
+  const scene = useThree((s) => s.scene);
+  const L = dims.length;
+  const W = dims.width;
+  const lights = useRef<(THREE.SpotLight | null)[]>([]);
+  const targets = useMemo(() => [new THREE.Object3D(), new THREE.Object3D()], []);
+  useEffect(() => {
+    targets.forEach((t, i) => {
+      t.position.set((i ? 1 : -1) * (W / 2 - 0.55), 0, -L / 2 - 32);
+      scene.add(t);
+    });
+    lights.current.forEach((l, i) => {
+      if (l) l.target = targets[i];
+    });
+    return () => targets.forEach((t) => scene.remove(t));
+  }, [scene, targets, L, W]);
+  useFrame(() => {
+    const n = (scene.userData.worldNight as number | undefined) ?? 0;
+    for (const l of lights.current) if (l) l.intensity = n * 420;
+  });
   return (
     <>
-      <ambientLight intensity={cfg.ambient} />
-      <hemisphereLight args={[cfg.hemiSky, cfg.hemiGround, cfg.hemiIntensity]} />
-      <directionalLight
-        position={dir.toArray()}
-        intensity={cfg.sunIntensity}
-        color={cfg.sunColor}
-        castShadow
-        shadow-mapSize={[shadowRes, shadowRes]}
-        shadow-camera-left={-14}
-        shadow-camera-right={14}
-        shadow-camera-top={14}
-        shadow-camera-bottom={-14}
-        shadow-camera-near={1}
-        shadow-camera-far={110}
-        shadow-bias={-0.0006}
-        shadow-normalBias={0.03}
-      />
+      {[-1, 1].map((s, i) => (
+        <spotLight
+          key={s}
+          ref={(el) => {
+            lights.current[i] = el;
+          }}
+          position={[s * (W / 2 - 0.55), FLOOR_Y - 0.35, -L / 2 - 0.2]}
+          color="#fff1d0"
+          intensity={0}
+          distance={75}
+          angle={0.5}
+          penumbra={0.75}
+          decay={1.6}
+        />
+      ))}
     </>
   );
 }
 
 export const BusScene = memo(function BusScene(p: BusSceneProps) {
-  const motion = useRef<Motion>({ offset: 0, own: 0, v: 0, playing: false });
-  const cfg = MODES[p.scenery];
+  const motion = useRef<Motion>({ offset: p.hero ? HERO_START : 0, own: 0, v: 0, playing: false });
   const seat = useMemo(() => p.layout.seats.find((s) => s.label === p.selected) ?? null, [p.layout, p.selected]);
   const inSeat = p.mode === "seat";
   const peopleKey = useMemo(
@@ -100,13 +130,10 @@ export const BusScene = memo(function BusScene(p: BusSceneProps) {
 
   return (
     <>
-      <fog key={p.scenery} attach="fog" args={[cfg.skyHorizon, cfg.fogNear, cfg.fogFar]} />
-      <Lights scenery={p.scenery} layoutKey={layoutKey} ghost={p.ghost && !inSeat} />
-      <MotionDriver motion={motion} playing={p.playing} speed={cfg.speed} />
-      <Sky mode={p.scenery} />
-      <Clouds mode={p.scenery} motion={motion} />
-      <Scenery key={p.scenery} mode={p.scenery} motion={motion} />
-      <Traffic key={`t-${p.scenery}`} mode={p.scenery} motion={motion} />
+      <ShadowRefresh layoutKey={layoutKey} ghost={p.ghost && !inSeat} />
+      <MotionDriver motion={motion} playing={p.playing} speed={MODES[p.scenery].speed} />
+      <JourneyWorld motion={motion} hero={p.hero} fixedHour={p.hero ? HERO_HOUR : undefined} />
+      <Headlights dims={p.layout.dims} />
       <Bus layout={p.layout} motion={motion} ghost={p.ghost && !inSeat} cabinLights={!p.hero} />
       <Passengers layout={p.layout} genders={p.genders} hideAheadOf={inSeat ? p.selected : null} />
       <Driver layout={p.layout} motion={motion} />

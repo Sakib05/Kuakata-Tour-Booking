@@ -7,6 +7,7 @@ import { buildLayout, DEFAULT_CONFIG, type Gender, type SeatStatus } from "@/lib
 import { useSeats } from "@/lib/useSeats";
 import { hasWebGL } from "@/lib/webgl";
 import { BookingModal } from "./BookingModal";
+import { JourneyHud } from "./JourneyHud";
 import { Loader } from "./Loader";
 import { Legend, SeatMap2D } from "./SeatMap2D";
 import { ViewMenu } from "./ViewMenu";
@@ -15,8 +16,8 @@ import { MODES } from "./three/scenery";
 
 const BusCanvas = dynamic(() => import("./three/BusCanvas"), { ssr: false });
 
-// The journey is always the green countryside now (the journey-category picker was removed).
-const SCENERY = "countryside" as const;
+// One continuous journey world: city -> suburbs -> highway -> river bridge -> coast (see three/world).
+const SCENERY = "journey" as const;
 
 // Outside the bus (full-bus overview) camera angles — all reachable from the single "Camera View" menu.
 const PRESETS: { id: PresetName; label: string; icon: string }[] = [
@@ -184,6 +185,7 @@ export function BookingExperience() {
             }}
           />
           {!loaderGone && <Loader fading={ready} />}
+          {ready && <JourneyHud />}
         </div>
       ) : (
         <div className="absolute inset-0 overflow-y-auto bg-gradient-to-b from-ink-2 to-ink px-4 pb-80 pt-28">

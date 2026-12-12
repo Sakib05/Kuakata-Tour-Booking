@@ -3,7 +3,9 @@
 import { Canvas } from "@react-three/fiber";
 import { useEffect, useRef } from "react";
 import { BusScene, type BusSceneProps } from "./BusScene";
-import { AdaptiveQuality, SceneReady, isCoarsePointer } from "./perf";
+import { AdaptiveQuality, SceneReady } from "./perf";
+import { QUALITY } from "./world/config";
+import { hydrateJourneyStore, useJourneyQuality } from "./world/store";
 
 export default function BusCanvas(props: BusSceneProps & { onReady?: () => void; onLost?: () => void }) {
   const { onReady, onLost, ...scene } = props;
@@ -14,9 +16,10 @@ export default function BusCanvas(props: BusSceneProps & { onReady?: () => void;
       mounted.current = false;
     };
   }, []);
-  // The bus now keeps moving continuously, so keep the render cost sane on phones / tablets.
-  const coarse = isCoarsePointer();
-  const maxDpr = coarse ? 1.5 : 1.75;
+  // Pixel-ratio budget follows the graphics tier (auto-detected for the device, user-selectable in the journey HUD).
+  hydrateJourneyStore();
+  const quality = useJourneyQuality();
+  const maxDpr = QUALITY[quality].dprMax;
   const dpr: [number, number] = [1, maxDpr];
   return (
     <Canvas
