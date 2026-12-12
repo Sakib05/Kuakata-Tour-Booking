@@ -529,6 +529,17 @@ function LayoutTab({ data, reload, note }: { data: AdminData; reload: () => void
               <input className="field" value={d[k]} onChange={(e) => upd({ [k]: e.target.value })} maxLength={120} />
             </div>
           ))}
+          <div>
+            <label className="label" htmlFor="cfg-departure-date">Travel date</label>
+            <input
+              id="cfg-departure-date"
+              type="date"
+              className="field"
+              value={d.departureDate ?? ""}
+              onChange={(e) => upd({ departureDate: e.target.value || undefined })}
+            />
+            <p className="mt-1 text-[11px] text-slate-500">Used by the homepage ticket search. Leave empty while the date is not announced.</p>
+          </div>
         </div>
 
         <div className="grid grid-cols-2 gap-5 sm:grid-cols-4">

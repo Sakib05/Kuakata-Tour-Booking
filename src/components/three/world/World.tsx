@@ -14,6 +14,7 @@ import { journey, TOD_HOURS, useJourneyQuality } from "./store";
 import { createTerrainGeometry, fillTerrain } from "./terrain";
 import { TrafficSystem } from "./traffic";
 import type { Motion } from "./types";
+import { getSimulation, tickSimulationPersistence, type Simulation } from "./simulation";
 import { bendifyTree, createBendUniforms, syncBendUniforms, type BendUniforms } from "./bend";
 import { createBend, fillBend, onBridgeU, placeAt, wrapLoop, type BendState } from "./route";
 import { RouteSigns } from "./signs";
@@ -26,7 +27,8 @@ interface Opts {
   gl: THREE.WebGLRenderer;
   quality: Quality;
   hero: boolean;
-  startOffset: number;
+  /** the application-level simulation this world is a view of (see simulation.ts) */
+  sim: Simulation;
   fixedHour?: number;
 }
 
@@ -60,9 +62,10 @@ export class WorldRuntime {
   readonly bend: BendState = createBend();
   private bendU: BendUniforms = createBendUniforms();
   private signs: RouteSigns;
-  private lastCur = -2;
-  private lastBridge = -1;
-  private lastU = -1;
+  private sim: Simulation;
+  private lastCur: number;
+  private lastBridge: number;
+  private lastU: number;
   private noticeT = 0;
   /** the traffic model (read by the audio driver) */
   get trafficSystem() {
@@ -92,8 +95,15 @@ export class WorldRuntime {
     this.gl = o.gl;
     this.q = QUALITY[o.quality];
     const q = this.q;
+    this.sim = o.sim;
+    const startOffset = o.sim.motion.offset;
+    // resume the clock, hour of day and place trackers of the running simulation (nothing is re-initialised)
     this.fixedHour = o.fixedHour;
-    this.hour = o.fixedHour ?? 15.3;
+    this.hour = o.fixedHour ?? o.sim.world.hour ?? 15.3;
+    this.time = o.sim.world.time;
+    this.lastCur = o.sim.world.lastCur;
+    this.lastBridge = o.sim.world.lastBridge;
+    this.lastU = o.sim.world.lastU;
     const aniso = o.gl.capabilities.getMaxAnisotropy();
     this.mats = createMaterials(this.U, aniso);
     const k = buildKinds(this.mats);
@@ -150,16 +160,16 @@ export class WorldRuntime {
 
     this.fog = new THREE.Fog(0xcfe0ee, 40, q.fogFar);
 
-    this.traffic = new TrafficSystem(q.traffic, this.mats.shadowSq, o.startOffset);
+    this.traffic = new TrafficSystem(q.traffic, this.mats.shadowSq, startOffset, o.sim.traffic);
     this.root.add(this.traffic.root);
     this.signs = new RouteSigns(this.root, o.gl.capabilities.getMaxAnisotropy());
-    fillBend(this.bend, o.startOffset, 0, 0);
+    fillBend(this.bend, startOffset, this.traffic.lat, this.traffic.yaw);
     syncBendUniforms(this.bendU, this.bend);
     // every world material gets the road-bend vertex transform; culling is disabled because bent geometry moves away from its rest-pose bounds
     bendifyTree(this.root, this.bendU, [this.mats.shadowRound, this.mats.shadowSq, this.mats.poolMat]);
 
     this.applyTod();
-    this.ensure(Math.floor(o.startOffset / CH));
+    this.ensure(Math.floor(startOffset / CH));
   }
 
   /* ---------------- chunk streaming ---------------- */
@@ -327,6 +337,15 @@ export class WorldRuntime {
     this.envT += dt;
     if (this.envT > this.q.envEvery) this.regenEnv();
 
+    // publish the world clock into the shared simulation so the next canvas / page resumes from here
+    const ws = this.sim.world;
+    if (this.fixedHour === undefined) ws.hour = this.hour;
+    ws.time = this.time;
+    ws.lastCur = this.lastCur;
+    ws.lastBridge = this.lastBridge;
+    ws.lastU = this.lastU;
+    tickSimulationPersistence(dt);
+
     this.reportT += dt;
     if (this.reportT > 0.4) {
       this.reportT = 0;
@@ -434,7 +453,7 @@ function WorldInner({ quality, motion, hero, fixedHour }: { quality: Quality; mo
   const gl = useThree((s) => s.gl);
   const scene = useThree((s) => s.scene);
   const rt = useMemo(
-    () => new WorldRuntime({ gl, quality, hero, startOffset: motion.current.offset, fixedHour }),
+    () => new WorldRuntime({ gl, quality, hero, sim: getSimulation(), fixedHour }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [gl, quality, hero, fixedHour],
   );

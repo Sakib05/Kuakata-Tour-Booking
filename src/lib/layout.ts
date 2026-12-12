@@ -50,6 +50,8 @@ export interface BusConfig {
   busNumber: string;
   busType: string;
   departure: string;
+  /** Optional scheduled travel date (YYYY-MM-DD). When set, the ticket search only returns the trip for that date. */
+  departureDate?: string;
   rows: number;
   leftSeats: number;
   rightSeats: number;

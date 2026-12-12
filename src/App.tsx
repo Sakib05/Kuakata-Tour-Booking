@@ -15,10 +15,11 @@ const TITLES: Record<string, string> = {
   admin: "Admin — KUAKATA TOUR 2026",
 };
 
+// Shown only if a route chunk is genuinely not loaded yet; the delay keeps already-cached routes from flashing it.
 function RouteFallback({ label }: { label?: string }) {
   return (
     <div className="relative h-dvh w-full bg-ink">
-      <Loader label={label} />
+      <Loader label={label} delay={200} />
     </div>
   );
 }
@@ -33,7 +34,7 @@ export default function App() {
   if (parts[0] === "book") {
     key = "book";
     page = (
-      <Suspense fallback={<RouteFallback label="Loading the coach…" />}>
+      <Suspense fallback={<RouteFallback label="Loading" />}>
         <BookingExperience />
       </Suspense>
     );
@@ -41,7 +42,7 @@ export default function App() {
     key = "ticket";
     page = (
       <main className="min-h-dvh bg-gradient-to-b from-ink-2 to-ink px-4 py-10 sm:py-16">
-        <Suspense fallback={<p className="pulse-soft text-center text-sm text-slate-400">Loading your ticket…</p>}>
+        <Suspense fallback={<RouteFallback label="Loading your ticket" />}>
           <TicketView reference={decodeURIComponent(parts[1]).toUpperCase()} />
         </Suspense>
       </main>
@@ -50,7 +51,7 @@ export default function App() {
     key = "admin";
     page = (
       <main className="min-h-dvh bg-gradient-to-b from-ink-2 to-ink">
-        <Suspense fallback={<p className="pulse-soft p-10 text-center text-sm text-slate-400">Loading…</p>}>
+        <Suspense fallback={<RouteFallback label="Loading" />}>
           <AdminClient />
         </Suspense>
       </main>

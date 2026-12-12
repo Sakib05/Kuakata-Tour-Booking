@@ -40,12 +40,40 @@ export const adminBookingInputSchema = z.object(passengerFields);
 export type BookingInput = z.infer<typeof bookingInputSchema>;
 export type AdminBookingInput = z.infer<typeof adminBookingInputSchema>;
 
+/** YYYY-MM-DD that is also a real calendar date (rejects 2026-02-31). */
+export function isRealDate(s: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
+  const d = new Date(`${s}T00:00:00Z`);
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === s;
+}
+
+/** Homepage ticket search: departure point, destination and travel date. */
+export const tripSearchSchema = z
+  .object({
+    from: z.string().trim().min(1, "Select a departure point"),
+    to: z.string().trim().min(1, "Select a destination"),
+    date: z
+      .string()
+      .trim()
+      .min(1, "Select a travel date")
+      .refine(isRealDate, "Enter a valid travel date"),
+  })
+  .refine((v) => v.from !== v.to, { message: "Departure and destination must be different", path: ["to"] });
+
+export type TripSearchInput = z.infer<typeof tripSearchSchema>;
+
 export const configSchema = z
   .object({
     busName: z.string().trim().min(1).max(60),
     busNumber: z.string().trim().min(1).max(40),
     busType: z.string().trim().min(1).max(60),
     departure: z.string().trim().min(1).max(120),
+    departureDate: z
+      .string()
+      .trim()
+      .optional()
+      .transform((s) => (s ? s : undefined))
+      .pipe(z.string().refine(isRealDate, "Enter a valid travel date").optional()),
     rows: z.number().int().min(1).max(20),
     leftSeats: z.number().int().min(0).max(3),
     rightSeats: z.number().int().min(0).max(3),

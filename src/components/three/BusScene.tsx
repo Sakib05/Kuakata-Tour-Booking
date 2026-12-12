@@ -9,7 +9,7 @@ import { CameraRig, type PresetName, type ViewName } from "./CameraRig";
 import { Driver, Passengers } from "./People";
 import { Seats } from "./Seats";
 import { MODES, type Motion, type SceneryMode } from "./scenery";
-import { createMotion } from "./world/types";
+import { getSimulation } from "./world/simulation";
 import { JourneyWorld } from "./world/World";
 
 export interface BusSceneProps {
@@ -28,10 +28,6 @@ export interface BusSceneProps {
   /** Hero mode: no camera rig, no seat interaction. */
   hero?: boolean;
 }
-
-/** Hero shot starts on the coast at golden hour. */
-const HERO_START = 11500;
-const HERO_HOUR = 18.2;
 
 function MotionDriver({ motion, playing, speed }: { motion: React.MutableRefObject<Motion>; playing: boolean; speed: number }) {
   useFrame((_, dtRaw) => {
@@ -114,7 +110,9 @@ function Headlights({ dims }: { dims: BusDims }) {
 }
 
 export const BusScene = memo(function BusScene(p: BusSceneProps) {
-  const motion = useRef<Motion>(createMotion(p.hero ? HERO_START : 0));
+  // The bus is NOT owned by this component: it is the application-level simulation (world/simulation.ts), so unmounting /
+  // remounting this scene (page navigation, quality change, hero <-> booking canvas) never restarts the journey.
+  const motion = useRef<Motion>(getSimulation().motion);
   const seat = useMemo(() => p.layout.seats.find((s) => s.label === p.selected) ?? null, [p.layout, p.selected]);
   const inSeat = p.mode === "seat";
   const peopleKey = useMemo(
@@ -132,7 +130,7 @@ export const BusScene = memo(function BusScene(p: BusSceneProps) {
     <>
       <ShadowRefresh layoutKey={layoutKey} ghost={p.ghost && !inSeat} />
       <MotionDriver motion={motion} playing={p.playing} speed={MODES[p.scenery].speed} />
-      <JourneyWorld motion={motion} hero={p.hero} fixedHour={p.hero ? HERO_HOUR : undefined} />
+      <JourneyWorld motion={motion} hero={p.hero} />
       <Headlights dims={p.layout.dims} />
       <Bus layout={p.layout} motion={motion} ghost={p.ghost && !inSeat} cabinLights={!p.hero} />
       <Passengers layout={p.layout} genders={p.genders} hideAheadOf={inSeat ? p.selected : null} />

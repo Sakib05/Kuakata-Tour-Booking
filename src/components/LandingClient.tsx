@@ -1,13 +1,14 @@
 "use client";
 
-import { dynamic, Link, useRouter } from "@/lib/nav";
+import { dynamic, useRouter } from "@/lib/nav";
 import { useEffect, useState } from "react";
-import { ArrowRight, Bus } from "lucide-react";
+import { Ticket } from "lucide-react";
 import { DEFAULT_CONFIG, type Gender } from "@/lib/layout";
 import type { SeatsPayload } from "@/lib/types";
 import { useSeats } from "@/lib/useSeats";
 import { hasWebGL } from "@/lib/webgl";
-import { Loader } from "./Loader";
+import { isSceneWarm, Loader, markSceneWarm } from "./Loader";
+import { TicketSearch } from "./TicketSearch";
 
 const NO_BOOKED: string[] = [];
 const NO_GENDERS: Record<string, Gender> = {};
@@ -43,7 +44,8 @@ export function LandingClient({ initial }: { initial: SeatsPayload | null }) {
   const { data } = useSeats(initial, 15000);
   const router = useRouter();
   const [ready, setReady] = useState(false);
-  const [gone, setGone] = useState(false);
+  // when the 3D scene has already been shown in this tab (page navigation), the loading screen is skipped entirely
+  const [gone, setGone] = useState(isSceneWarm);
   const [webgl, setWebgl] = useState(true);
   const [ref, setRef] = useState("");
 
@@ -53,7 +55,7 @@ export function LandingClient({ initial }: { initial: SeatsPayload | null }) {
   }, []);
   useEffect(() => {
     if (!ready) return;
-    const id = setTimeout(() => setGone(true), 800);
+    const id = setTimeout(() => setGone(true), 600);
     // Once the hero is on screen and the browser is idle, quietly fetch the booking experience.
     const w = window as Window & { requestIdleCallback?: (cb: () => void, o?: { timeout: number }) => number };
     const idle = w.requestIdleCallback ? w.requestIdleCallback(prefetchBooking, { timeout: 4000 }) : window.setTimeout(prefetchBooking, 2500);
@@ -67,21 +69,29 @@ export function LandingClient({ initial }: { initial: SeatsPayload | null }) {
 
   return (
     <main className="relative overflow-x-clip bg-ink">
-      {/* ------------------------------ HERO ------------------------------ */}
+      {/* ------------------------------ HERO + TICKET SEARCH ------------------------------ */}
       <section className="relative isolate flex min-h-[100dvh] flex-col">
-        <div className="absolute inset-x-0 top-0 -z-10 h-[62dvh] md:inset-0 md:h-auto">
+        <div className="absolute inset-0 -z-10">
           {webgl ? (
             <>
-              <HeroCanvas config={config} booked={data?.bookedSeats ?? NO_BOOKED} genders={data?.genders ?? NO_GENDERS} onReady={() => setReady(true)} />
-              {!gone && <Loader fading={ready} label={ready ? "Ready" : "Warming up the engine…"} />}
+              <HeroCanvas
+                config={config}
+                booked={data?.bookedSeats ?? NO_BOOKED}
+                genders={data?.genders ?? NO_GENDERS}
+                onReady={() => {
+                  markSceneWarm();
+                  setReady(true);
+                }}
+              />
+              {!gone && <Loader fading={ready} />}
             </>
           ) : (
             <FallbackBus />
           )}
-          <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-ink via-ink/10 to-ink/50 md:bg-gradient-to-r md:from-ink md:via-ink/55 md:to-transparent" />
+          <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-ink/75 via-ink/35 to-ink/90" />
         </div>
 
-        <header className="pointer-events-none flex items-center justify-between px-5 pt-5 sm:px-10 sm:pt-7">
+        <header className="pointer-events-none flex items-center px-5 pt-5 sm:px-10 sm:pt-7">
           <div className="pointer-events-auto flex items-center gap-3">
             <span className="grid h-9 w-9 place-items-center rounded-xl border border-gold/50 bg-gold/10 font-display text-lg text-gold">K</span>
             <div className="leading-tight">
@@ -89,33 +99,22 @@ export function LandingClient({ initial }: { initial: SeatsPayload | null }) {
               <p className="text-[10px] uppercase tracking-[0.28em] text-slate-300">Accounting Department</p>
             </div>
           </div>
-          <Link href="/book" className="book-cta pointer-events-auto shrink-0 whitespace-nowrap" aria-label="Book your seat" onPointerEnter={prefetchBooking} onTouchStart={prefetchBooking} onFocus={prefetchBooking}>
-            <Bus className="h-4 w-4 shrink-0" aria-hidden />
-            <span>Book your seat</span>
-          </Link>
         </header>
 
-        <div className="pointer-events-none mt-auto px-5 pb-8 pt-[38dvh] sm:px-10 md:mt-0 md:flex md:flex-1 md:items-center md:pb-0 md:pt-0">
-          <div className="max-w-xl rise">
-            <p className="mb-4 text-[11px] font-semibold uppercase tracking-[0.24em] text-gold-soft">Educational trip · Kuakata, Bangladesh</p>
-            <h1 className="font-display text-[2.6rem] font-medium leading-[1.02] tracking-tight text-white sm:text-6xl">
-              Choose your seat.
-              <br />
-              <span className="text-gold">Feel the journey.</span>
+        <div className="pointer-events-none flex flex-1 flex-col items-center justify-center px-4 pb-10 pt-8 sm:px-8">
+          <div className="rise w-full max-w-5xl text-center">
+            <p className="mb-3 text-[11px] font-semibold uppercase tracking-[0.24em] text-gold-soft">Educational trip · Kuakata, Bangladesh</p>
+            <h1 className="font-display text-[2rem] font-medium leading-[1.08] tracking-tight text-white sm:text-5xl">
+              Find your seat to <span className="text-gold">Kuakata</span>
             </h1>
-            <p className="mt-4 max-w-sm text-[15px] leading-relaxed text-slate-300">Explore the coach in 3D, pick your seat and reserve it in seconds.</p>
-            <div className="pointer-events-auto mt-7 flex flex-wrap items-center gap-3">
-              <Link href="/book" className="btn btn-gold px-7 py-4 text-base" onPointerEnter={prefetchBooking} onTouchStart={prefetchBooking} onFocus={prefetchBooking}>
-                Explore &amp; book a seat
-                <ArrowRight className="h-4 w-4" aria-hidden />
-              </Link>
-            </div>
+            <p className="mx-auto mt-3 mb-7 max-w-md text-[15px] leading-relaxed text-slate-300">Choose where you board, where you get off and your travel date.</p>
+            <TicketSearch onWarm={prefetchBooking} />
           </div>
         </div>
       </section>
 
       {/* ----------------------------- FOOTER ----------------------------- */}
-      <footer className="mx-auto flex max-w-3xl flex-col items-center gap-4 px-5 pb-8 pt-2 sm:px-10">
+      <footer className="mx-auto flex max-w-3xl flex-col items-center gap-4 px-5 pb-8 pt-6 sm:px-10">
         <form
           className="glass flex w-full max-w-md items-center gap-2 rounded-full p-1.5 pl-4"
           onSubmit={(e) => {
@@ -123,6 +122,7 @@ export function LandingClient({ initial }: { initial: SeatsPayload | null }) {
             if (ref.trim()) router.push(`/ticket/${encodeURIComponent(ref.trim().toUpperCase())}`);
           }}
         >
+          <Ticket className="h-4 w-4 shrink-0 text-slate-400" aria-hidden />
           <input
             className="min-w-0 flex-1 bg-transparent text-sm uppercase tracking-widest text-white outline-none placeholder:normal-case placeholder:tracking-normal placeholder:text-slate-500"
             placeholder="Already booked? Enter KT26-XXXXXX"
@@ -135,9 +135,7 @@ export function LandingClient({ initial }: { initial: SeatsPayload | null }) {
             View ticket
           </button>
         </form>
-        <p className="text-center text-xs text-slate-500">
-          Kuakata Tour 2026 · Accounting Department · Private educational trip
-        </p>
+        <p className="text-center text-xs text-slate-500">Kuakata Tour 2026 · Accounting Department · Private educational trip</p>
       </footer>
     </main>
   );

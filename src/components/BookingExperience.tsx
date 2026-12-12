@@ -10,7 +10,7 @@ import { useSeats } from "@/lib/useSeats";
 import { hasWebGL } from "@/lib/webgl";
 import { BookingModal } from "./BookingModal";
 import { JourneyHud } from "./JourneyHud";
-import { Loader } from "./Loader";
+import { isSceneWarm, Loader, markSceneWarm } from "./Loader";
 import { Legend, SeatMap2D } from "./SeatMap2D";
 import { ViewMenu } from "./ViewMenu";
 import type { PresetName, ViewName } from "./three/CameraRig";
@@ -51,7 +51,8 @@ export function BookingExperience() {
   const [webgl, setWebgl] = useState(true);
   const [viewMode, setViewMode] = useState<"3d" | "map">("3d");
   const [ready, setReady] = useState(false);
-  const [loaderGone, setLoaderGone] = useState(false);
+  // once the 3D scene has been shown in this tab, coming back to it never shows the loading screen again
+  const [loaderGone, setLoaderGone] = useState(isSceneWarm);
   const [selected, setSelected] = useState<string | null>(null);
   const [mode, setMode] = useState<"overview" | "seat">("overview");
   const [view, setView] = useState<{ name: ViewName; n: number }>({ name: "front", n: 0 });
@@ -175,7 +176,10 @@ export function BookingExperience() {
             scenery={SCENERY}
             ghost={ghost}
             onPick={onPick}
-            onReady={() => setReady(true)}
+            onReady={() => {
+              markSceneWarm();
+              setReady(true);
+            }}
             onLost={() => {
               setWebgl(false);
               flash("3D graphics stopped. Switched to the 2D seat map.", "error");

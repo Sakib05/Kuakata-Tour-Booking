@@ -1,9 +1,10 @@
 import * as THREE from "three";
 import { LANE_X } from "./config";
-import { clamp, lerp, mulberry32, sstep } from "./math";
+import { clamp, lerp, sstep } from "./math";
 import { BEND_D0, bendPoint, envWeights, trafficAt, wrapLoop, type BendState } from "./route";
 import { build, type Spec, type VKind } from "./vehicles";
 import type { Motion } from "./types";
+import { createTrafficState, nextRandom, type TrafficSimState } from "./simulation";
 
 /**
  * Road-aware traffic.
@@ -86,22 +87,23 @@ export class TrafficSystem {
   readonly horns: HornEvent[] = [];
   /** toots the player's bus sounds this frame (decided automatically by the simulation; there is no manual horn) */
   busHorn = 0;
-  private busHornCd = 8;
-  private busHornEval = 1;
-  readonly veh: Veh[] = [];
   /** bus state (lateral position / yaw while overtaking) */
-  lat = 0;
-  yaw = 0;
-  private latTarget = 0;
-  private latFrom = 0;
-  private latT = 1;
-  private busCd = 4;
   private specs = new Map<VKind, Spec>();
   private sets = new Map<VKind, KindSet>();
   private shadows: THREE.InstancedMesh;
   private shadowGeo: THREE.BufferGeometry;
-  private rnd = mulberry32(4242);
-  private nextId = 1;
+  /** All simulation state (vehicles, bus overtaking / horn state, RNG, clocks) lives in the application-level simulation, not here. */
+  private S: TrafficSimState;
+  private rnd = () => nextRandom(this.S);
+  get veh() {
+    return this.S.veh;
+  }
+  get lat() {
+    return this.S.lat;
+  }
+  get yaw() {
+    return this.S.yaw;
+  }
   private bodyMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.3, metalness: 0.55 });
   private trimMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.12, metalness: 0.5 });
   private lampMat = new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false });
@@ -112,16 +114,11 @@ export class TrafficSystem {
   private tC = new THREE.Matrix4();
   private tD = new THREE.Matrix4();
   private cap: number;
-  private time = 0;
-  private spawnT = [0, 0, 0, 0];
-  private spawnR = [0.5, 0.5, 0.5, 0.5];
-  private hornGlobalCd = 3;
   private pt: number[] = [0, 0, 0];
-  private busV: Veh;
-  private lastOffset = Number.NaN;
 
-  constructor(cap: number, shadowMat: THREE.Material, offset: number) {
+  constructor(cap: number, shadowMat: THREE.Material, offset: number, state: TrafficSimState = createTrafficState()) {
     this.cap = cap;
+    this.S = state;
     this.materials = [this.bodyMat, this.trimMat, this.lampMat, this.wheelMat, shadowMat];
     for (const kind of KINDS) {
       const spec = build(kind);
@@ -144,10 +141,19 @@ export class TrafficSystem {
     this.shadows.frustumCulled = false;
     this.shadows.count = 0;
     this.root.add(this.shadows);
-    this.busV = this.makeVeh("coach", 0, offset);
-    this.busV.len = 11;
-    this.busV.wid = 2.6;
-    this.populate(offset);
+    if (!state.initialized) {
+      // first start of the journey only: build the bus vehicle and spread the initial traffic over the visible road
+      const b = this.makeVeh("coach", 0, offset);
+      b.len = 11;
+      b.wid = 2.6;
+      state.busV = b;
+      this.populate(offset);
+      state.initialized = true;
+    } else if (state.veh.length > cap) {
+      // resumed with a lighter quality tier: keep the vehicles closest to the bus
+      state.veh.sort((a, c) => Math.abs(a.s - offset) - Math.abs(c.s - offset));
+      state.veh.length = cap;
+    }
   }
 
   /* ---------------- creation ---------------- */
@@ -177,7 +183,7 @@ export class TrafficSystem {
     const spec = this.specs.get(kind)!;
     const [a, b] = V0[kind];
     const v: Veh = {
-      id: this.nextId++,
+      id: this.S.nextId++,
       kind,
       lane,
       x: LANE_XS[lane],
@@ -215,13 +221,13 @@ export class TrafficSystem {
         const gap = lerp(95, 17, Math.pow(z.density, 0.9)) * (0.7 + this.rnd() * 0.7) * (lane === 0 ? 1.25 : 1);
         s += gap;
         if (s > offset + 440 || Math.abs(s - offset) < 22 + (lane === 0 ? 10 : 0) * (lane === 0 ? 1 : 0)) continue;
-        if (this.veh.length >= this.cap) return;
+        if (this.S.veh.length >= this.cap) return;
         const kind = this.pickKind(s, lane);
         const v = this.makeVeh(kind, lane, s);
         // vehicles ahead of the bus in its own lane must not be slower than the bus at start (no instant jams)
         v.v = Math.min(v.v0, lane === 0 ? 22 : v.v0 * 0.9);
         if (lane === 0 && s > offset && v.v0 < 24) v.v0 = 24 + this.rnd() * 3;
-        this.veh.push(v);
+        this.S.veh.push(v);
       }
     }
   }
@@ -232,8 +238,8 @@ export class TrafficSystem {
     return v.lane === L || (v.chg !== null && (v.chg.from === L || v.chg.to === L));
   }
   private busOcc(L: number) {
-    if (L === 0) return this.lat < 3.0;
-    if (L === 1) return this.lat > 0.6;
+    if (L === 0) return this.S.lat < 3.0;
+    if (L === 1) return this.S.lat > 0.6;
     return false;
   }
 
@@ -242,7 +248,7 @@ export class TrafficSystem {
     let best: Veh | null = null;
     let bg = 1e9;
     const dir = self.dir;
-    for (const w of this.veh) {
+    for (const w of this.S.veh) {
       if (w === self || !this.occ(w, L)) continue;
       const d = (w.s - self.s) * dir;
       if (d <= 0) continue;
@@ -274,7 +280,7 @@ export class TrafficSystem {
       if (d >= 0) return g > fwd + Math.max(0, self.v - w.v) * 2.0;
       return g > back + Math.max(0, w.v - self.v) * 2.6;
     };
-    for (const w of this.veh) if (w !== self && this.occ(w, L) && test(w)) continue; else if (w !== self && this.occ(w, L)) return false;
+    for (const w of this.S.veh) if (w !== self && this.occ(w, L) && test(w)) continue; else if (w !== self && this.occ(w, L)) return false;
     if (!isBus && dir === 1 && this.busOcc(L) && !test(bus)) return false;
     return true;
   }
@@ -288,7 +294,7 @@ export class TrafficSystem {
     let f = 1 - 0.5 * z.jam * jamBias;
     if (z.jam > 0.6) {
       // stop-and-go waves that travel backwards through the queue
-      const wave = Math.sin(2 * Math.PI * (s / 140 - this.time / 22) + (id % 5) * 0.15);
+      const wave = Math.sin(2 * Math.PI * (s / 140 - this.S.time / 22) + (id % 5) * 0.15);
       const m = 0.5 + 0.5 * sstep(-0.35, 0.45, wave);
       f *= lerp(1, m, clamp((z.jam - 0.6) / 0.4, 0, 1));
     }
@@ -311,21 +317,21 @@ export class TrafficSystem {
   /* ---------------- bus dynamics + traffic step ---------------- */
 
   update(dt: number, m: Motion, night: number, bend: BendState) {
-    this.time += dt;
-    if (Number.isFinite(this.lastOffset) && Math.abs(m.offset - this.lastOffset) > 60) {
+    this.S.time += dt;
+    if (Number.isFinite(this.S.lastOffset) && Math.abs(m.offset - this.S.lastOffset) > 60) {
       // teleport (QA jump / loop restart): rebuild the neighbourhood so the road is never empty
-      this.veh.length = 0;
+      this.S.veh.length = 0;
       this.populate(m.offset);
     }
-    this.lastOffset = m.offset;
-    const bus = this.busV;
+    this.S.lastOffset = m.offset;
+    const bus = this.S.busV!;
     bus.s = m.offset;
     bus.v = m.v;
     const dts = Math.min(dt, 0.06);
 
     /* ----- the player's bus ----- */
     const bz = trafficAt(m.offset);
-    const ahead = this.leader(bus, this.lat > 1.8 ? 1 : 0, bus, true);
+    const ahead = this.leader(bus, this.S.lat > 1.8 ? 1 : 0, bus, true);
     // How much traffic is really around the bus: 0 = nothing within ~150 m ahead, 1 = a vehicle right in front.
     // Town / jam zones only slow the bus in proportion to this, so an empty road is always driven at full cruising speed.
     const crowd = sstep(150, 45, ahead.gap);
@@ -333,7 +339,7 @@ export class TrafficSystem {
     const zoneRel = Math.max(crowd, sstep(0.55, 0.9, bz.jam));
     const free = m.cruise * townSlow;
     let v0b = m.playing ? free * lerp(1, this.zoneFactor(m.offset, 0, 0.8), zoneRel) : 0;
-    if (this.latTarget > 0.5) v0b = Math.max(v0b, m.cruise * 1.12);
+    if (this.S.latTarget > 0.5) v0b = Math.max(v0b, m.cruise * 1.12);
     let a: number;
     if (!m.playing) a = clamp((0 - m.v) * 1.6, -3.5, 0);
     else a = this.idm(m.v, v0b, 1.9, bz.jam, ahead.w, ahead.gap, 1.2);
@@ -350,11 +356,11 @@ export class TrafficSystem {
 
     // Automatic horn of the player's bus (no manual control): warns slow / vulnerable vehicles ahead, protests when
     // someone cuts in or when it is stuck in a queue. Chance and frequency grow with congestion, never continuous.
-    this.busHornCd -= dt;
-    this.busHornEval -= dt;
-    if (m.playing && this.busHornEval <= 0) {
-      this.busHornEval = 0.5;
-      if (this.busHornCd <= 0 && this.busHorn === 0) {
+    this.S.busHornCd -= dt;
+    this.S.busHornEval -= dt;
+    if (m.playing && this.S.busHornEval <= 0) {
+      this.S.busHornEval = 0.5;
+      if (this.S.busHornCd <= 0 && this.busHorn === 0) {
         let p = 0;
         let toots = 1;
         const w = ahead.w;
@@ -367,7 +373,7 @@ export class TrafficSystem {
           else if (bz.jam > 0.3 && ahead.gap < 14) p = 0.06 + 0.2 * bz.jam;
         }
         if (w && m.v < 3 && ahead.gap < 12 && bz.jam > 0.3) p = Math.max(p, 0.08 + 0.3 * bz.jam);
-        for (const o of this.veh) {
+        for (const o of this.S.veh) {
           if (o.dir === 1 && o.chg && o.chg.to === 0 && o.chg.from !== 0 && o.s - bus.s > 0 && o.s - bus.s < 30) {
             p = Math.max(p, 0.7);
             break;
@@ -375,49 +381,49 @@ export class TrafficSystem {
         }
         if (p > 0 && this.rnd() < p) {
           this.busHorn = toots + (this.rnd() < 0.25 ? 1 : 0);
-          this.busHornCd = lerp(30, 10, bz.jam) * (0.8 + this.rnd() * 0.6);
+          this.S.busHornCd = lerp(30, 10, bz.jam) * (0.8 + this.rnd() * 0.6);
         }
       }
     }
 
     // lane change of the bus: overtake slow leaders when the overtaking lane is free
-    this.busCd -= dt;
-    if (this.latT < 1) {
-      this.latT = Math.min(1, this.latT + dt / 3.4);
-      const k = sstep(0, 1, this.latT);
-      const prevLat = this.lat;
-      this.lat = lerp(this.latFrom, this.latTarget, k);
-      this.yaw = m.v > 2 ? Math.atan2((this.lat - prevLat) / Math.max(dt, 1e-3), m.v) : 0;
+    this.S.busCd -= dt;
+    if (this.S.latT < 1) {
+      this.S.latT = Math.min(1, this.S.latT + dt / 3.4);
+      const k = sstep(0, 1, this.S.latT);
+      const prevLat = this.S.lat;
+      this.S.lat = lerp(this.S.latFrom, this.S.latTarget, k);
+      this.S.yaw = m.v > 2 ? Math.atan2((this.S.lat - prevLat) / Math.max(dt, 1e-3), m.v) : 0;
     } else {
-      this.yaw *= 0.9;
+      this.S.yaw *= 0.9;
     }
-    if (m.playing && this.latT >= 1 && this.busCd <= 0 && m.v > 6) {
-      if (this.latTarget === 0) {
+    if (m.playing && this.S.latT >= 1 && this.S.busCd <= 0 && m.v > 6) {
+      if (this.S.latTarget === 0) {
         const ld = this.leader(bus, 0, bus, true);
         if (ld.w && ld.gap < 75 && ld.w.v < free * 0.88 && bz.jam < 0.5 && ld.w.v > 1.5 && this.laneFree(bus, 1, bus, true, 14, 14)) {
-          this.latFrom = this.lat;
-          this.latTarget = LANE_XS[1];
-          this.latT = 0;
-          this.busCd = 4;
+          this.S.latFrom = this.S.lat;
+          this.S.latTarget = LANE_XS[1];
+          this.S.latT = 0;
+          this.S.busCd = 4;
           this.busHorn = Math.max(this.busHorn, 2);
-          this.busHornCd = Math.max(this.busHornCd, 7);
-        } else this.busCd = 0.6;
+          this.S.busHornCd = Math.max(this.S.busHornCd, 7);
+        } else this.S.busCd = 0.6;
       } else {
         let clear = true;
-        for (const w of this.veh) if (this.occ(w, 0) && w.dir === 1 && w.s - bus.s > -22 && w.s - bus.s < 30) clear = false;
+        for (const w of this.S.veh) if (this.occ(w, 0) && w.dir === 1 && w.s - bus.s > -22 && w.s - bus.s < 30) clear = false;
         if (clear) {
-          this.latFrom = this.lat;
-          this.latTarget = 0;
-          this.latT = 0;
-          this.busCd = 6;
-        } else this.busCd = 0.5;
+          this.S.latFrom = this.S.lat;
+          this.S.latTarget = 0;
+          this.S.latT = 0;
+          this.S.busCd = 6;
+        } else this.S.busCd = 0.5;
       }
     }
-    m.lat = this.lat;
+    m.lat = this.S.lat;
 
     /* ----- other vehicles ----- */
-    const gl = this.hornGlobalCd > 0 ? (this.hornGlobalCd -= dt) : 0;
-    for (const v of this.veh) {
+    const gl = this.S.hornGlobalCd > 0 ? (this.S.hornGlobalCd -= dt) : 0;
+    for (const v of this.S.veh) {
       const z = trafficAt(v.s);
       const jamBias = v.kind === "bike" ? 0.55 : 1;
       const v0e = v.v0 * this.zoneFactor(v.s, v.id, jamBias);
@@ -498,7 +504,7 @@ export class TrafficSystem {
       if (v.dir === 1) return d > 600 || d < -230;
       return d > 600 || d < -230;
     };
-    for (let i = this.veh.length - 1; i >= 0; i--) if (cull(this.veh[i])) this.veh.splice(i, 1);
+    for (let i = this.S.veh.length - 1; i >= 0; i--) if (cull(this.S.veh[i])) this.S.veh.splice(i, 1);
     this.spawn(dt, m);
 
     // sync to GPU + world positions for audio
@@ -534,7 +540,7 @@ export class TrafficSystem {
     }
     const busy = 1 - 0.55 * clamp(jam, 0, 1);
     v.hornCd = (12 + r() * 14) * busy;
-    this.hornGlobalCd = (3.5 + r() * 5) * busy;
+    this.S.hornGlobalCd = (3.5 + r() * 5) * busy;
     this.horns.push({ vid: v.id, kind: v.kind, dur, toots });
   }
 
@@ -542,18 +548,18 @@ export class TrafficSystem {
     const AHEAD = 470;
     const BEHIND = 170;
     for (let lane = 0; lane < 4; lane++) {
-      this.spawnT[lane] -= dt;
-      if (this.spawnT[lane] > 0 || this.veh.length >= this.cap) continue;
-      this.spawnT[lane] = 0.35;
+      this.S.spawnT[lane] -= dt;
+      if (this.S.spawnT[lane] > 0 || this.S.veh.length >= this.cap) continue;
+      this.S.spawnT[lane] = 0.35;
       const dir = LANE_DIR[lane];
       const fromBehind = lane === 1 && this.rnd() < 0.55;
       const sp = m.offset + (fromBehind ? -BEHIND : AHEAD) + (lane === 0 ? 0 : this.rnd() * 20);
       const z = trafficAt(sp);
       const rho = (lane === 0 ? 0.8 : lane === 3 ? 0.75 : 1) * (4 + 74 * Math.pow(z.density, 1.25));
-      const need = (1000 / rho) * (0.65 + 0.7 * this.spawnR[lane]);
+      const need = (1000 / rho) * (0.65 + 0.7 * this.S.spawnR[lane]);
       let nearest = 1e9;
       let lead: Veh | null = null;
-      for (const w of this.veh) {
+      for (const w of this.S.veh) {
         if (!this.occ(w, lane)) continue;
         const d = Math.abs(w.s - sp);
         if (d < nearest) {
@@ -573,8 +579,8 @@ export class TrafficSystem {
         if (lead) vs = Math.min(vs, Math.max(0, lead.v + (nearest - 4) / 1.6));
         v.v = Math.max(0, vs);
       }
-      this.spawnR[lane] = this.rnd();
-      this.veh.push(v);
+      this.S.spawnR[lane] = this.rnd();
+      this.S.veh.push(v);
     }
   }
 
@@ -585,7 +591,7 @@ export class TrafficSystem {
     for (const k of KINDS) per.set(k, 0);
     let si = 0;
     const pt = this.pt;
-    for (const v of this.veh) {
+    for (const v of this.S.veh) {
       const kind = v.kind;
       const set = this.sets.get(kind)!;
       const spec = this.specs.get(kind)!;
@@ -642,8 +648,8 @@ export class TrafficSystem {
   /** QA: smallest bumper-to-bumper gap between any two vehicles of the same lane (negative = overlap). */
   minGap() {
     let best = 999;
-    for (const a of this.veh)
-      for (const b of this.veh) {
+    for (const a of this.S.veh)
+      for (const b of this.S.veh) {
         if (a === b || a.lane !== b.lane || a.chg || b.chg) continue;
         const d = (b.s - a.s) * a.dir;
         if (d <= 0) continue;
@@ -655,7 +661,7 @@ export class TrafficSystem {
   /** Vehicles close to the bus (for positional audio). */
   nearby(maxD: number, out: Veh[]) {
     out.length = 0;
-    for (const v of this.veh) {
+    for (const v of this.S.veh) {
       const dx = v.wx;
       const dz = v.wz;
       if (dx * dx + dz * dz < maxD * maxD) out.push(v);
