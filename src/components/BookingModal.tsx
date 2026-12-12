@@ -4,17 +4,27 @@ import { X } from "lucide-react";
 
 import { useEffect, useRef, useState } from "react";
 import { type Gender, type SeatDef } from "@/lib/layout";
+import type { TicketData } from "@/lib/types";
 import { GenderPicker } from "./GenderPicker";
+import { TicketDialog } from "./TicketDialog";
+import { TicketIssuing } from "./TicketIssuing";
+
+/** How long the "issuing your ticket" animation is shown after the booking has been saved. */
+const ISSUE_MS = 1000;
+/** A request that has not answered after this long is abandoned (the passenger is told to check before retrying). */
+const REQUEST_TIMEOUT_MS = 30000;
+type Phase = "form" | "saving" | "issuing" | "ticket";
 
 export function BookingModal({
   seat,
   onClose,
-  onSuccess,
+  onBooked,
   onConflict,
 }: {
   seat: SeatDef;
   onClose: () => void;
-  onSuccess: (reference: string) => void;
+  /** called as soon as the booking is saved in the database (seat map refresh, audio, ...) */
+  onBooked: (ticket: TicketData) => void;
   onConflict: () => void;
 }) {
   const [form, setForm] = useState<{ passengerName: string; gender: Gender | ""; bookingCode: string; phone: string }>({
@@ -24,16 +34,30 @@ export function BookingModal({
     phone: "",
   });
   const [errors, setErrors] = useState<Record<string, string>>({});
-  const [busy, setBusy] = useState(false);
+  const [phase, setPhase] = useState<Phase>("form");
+  const [ticket, setTicket] = useState<TicketData | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const first = useRef<HTMLInputElement>(null);
+  /** synchronous guard: React state updates are async, so a double click could otherwise send two requests */
+  const lock = useRef(false);
+  const alive = useRef(true);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const busy = phase === "saving" || phase === "issuing";
 
   useEffect(() => {
-    first.current?.focus();
+    alive.current = true;
+    return () => {
+      alive.current = false;
+      if (timer.current) clearTimeout(timer.current);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (phase === "form") first.current?.focus();
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && !busy && onClose();
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [busy, onClose]);
+  }, [busy, onClose, phase]);
 
   const set = (k: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) =>
     setForm((f) => ({ ...f, [k]: e.target.value }));
@@ -50,30 +74,72 @@ export function BookingModal({
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (lock.current || busy) return; // duplicate submission while a request is being processed
     setFormError(null);
     if (!validate()) return;
-    setBusy(true);
+    lock.current = true;
+    setPhase("saving");
+    const ctl = new AbortController();
+    const abort = setTimeout(() => ctl.abort(), REQUEST_TIMEOUT_MS);
     try {
       const r = await fetch("/api/bookings", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ seatLabel: seat.label, ...form }),
+        signal: ctl.signal,
       });
-      const j = await r.json();
+      let j: { ticket?: TicketData; error?: string; code?: string; fields?: Record<string, string> } = {};
+      try {
+        j = await r.json();
+      } catch {
+        /* non-JSON error page */
+      }
+      if (!alive.current) return;
+      if (r.ok && j.ticket) {
+        // The booking is committed. Only now does the ~1 s loading animation start, and the ticket shown afterwards is the very
+        // object the server built from the saved row.
+        const saved = j.ticket;
+        setTicket(saved);
+        setPhase("issuing");
+        onBooked(saved);
+        timer.current = setTimeout(() => alive.current && setPhase("ticket"), ISSUE_MS);
+        return; // the lock stays closed: this booking is done
+      }
+      lock.current = false;
+      setPhase("form");
       if (r.ok) {
-        onSuccess(j.booking.reference);
+        setFormError("The server sent an unexpected answer. Please check Find Your Ticket on the home page before trying again.");
         return;
       }
       if (j.fields) setErrors(j.fields);
       setFormError(j.error ?? "Booking failed. Please try again.");
       if (j.code === "seat_taken" || j.code === "seat_blocked") onConflict();
-      if (["invalid_code", "code_used", "code_revoked"].includes(j.code)) setErrors((er) => ({ ...er, bookingCode: j.error }));
-    } catch {
-      setFormError("Network problem. Please check your connection and try again.");
+      if (["invalid_code", "code_used", "code_revoked"].includes(j.code ?? "")) setErrors((er) => ({ ...er, bookingCode: j.error ?? "Invalid booking code" }));
+    } catch (err) {
+      if (!alive.current) return;
+      lock.current = false;
+      setPhase("form");
+      setFormError(
+        (err as { name?: string })?.name === "AbortError"
+          ? "The server took too long to answer. Before trying again, check Find Your Ticket on the home page in case the booking went through."
+          : "Network problem. Please check your connection and try again.",
+      );
     } finally {
-      setBusy(false);
+      clearTimeout(abort);
     }
   };
+
+  if (phase === "issuing" && ticket) return <TicketIssuing seatLabel={ticket.seatLabel} />;
+  if (phase === "ticket" && ticket)
+    return (
+      <TicketDialog
+        tickets={[ticket]}
+        title="Your ticket is ready"
+        note="Your booking is confirmed and saved. Download or print the ticket and keep your ticket ID safe; you can always retrieve it from the home page."
+        closeLabel="Done"
+        onClose={onClose}
+      />
+    );
 
   return (
     <div className="fixed inset-0 z-50 grid place-items-end bg-black/65 backdrop-blur-sm sm:place-items-center" onClick={() => !busy && onClose()}>
@@ -141,7 +207,7 @@ export function BookingModal({
         )}
 
         <button type="submit" disabled={busy} className="btn btn-gold mt-6 w-full py-4 text-base">
-          {busy ? "Verifying code & reserving…" : `Reserve seat ${seat.label}`}
+          {phase === "saving" ? "Verifying code & reserving…" : `Reserve seat ${seat.label}`}
         </button>
         <p className="mt-3 text-center text-[11px] text-slate-500">Your code is only consumed when the booking succeeds. Your details are visible only to the tour organisers.</p>
       </form>

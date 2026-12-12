@@ -1,0 +1,3070 @@
+From 7dfe280d314fa7edd89037f3144edba45c4e4fe0 Mon Sep 17 00:00:00 2001
+From: Kuakata dev <dev@example.com>
+Date: Sat, 12 Dec 2026 11:13:30 +0000
+Subject: [PATCH] V9: premium ticket, 1s issuing animation, Find Your Ticket
+ retrieval, smoother traffic
+
+---
+ CHANGES_V9.md                         |  39 +++
+ README.md                             |   4 +
+ package.json                          |   2 +
+ src/App.tsx                           |   2 +-
+ src/app/api/bookings/[ref]/route.ts   |  18 +-
+ src/app/api/bookings/route.ts         |   5 +-
+ src/app/api/tickets/lookup/route.ts   |  49 ++++
+ src/app/api/trips/options/route.ts    |   9 -
+ src/app/api/trips/search/route.ts     |  14 --
+ src/app/globals.css                   |  80 ++++++
+ src/components/BookingExperience.tsx  |  35 ++-
+ src/components/BookingModal.tsx       |  92 ++++++-
+ src/components/LandingClient.tsx      |  64 ++---
+ src/components/TicketActions.tsx      |  41 +++
+ src/components/TicketCard.tsx         | 158 ++++++++++++
+ src/components/TicketDialog.tsx       |  76 ++++++
+ src/components/TicketFinder.tsx       | 205 +++++++++++++++
+ src/components/TicketIssuing.tsx      |  26 ++
+ src/components/TicketSearch.tsx       | 347 --------------------------
+ src/components/TicketView.tsx         | 238 ++----------------
+ src/components/three/world/traffic.ts |  61 ++++-
+ src/lib/brand.ts                      |   9 +
+ src/lib/ticketFormat.ts               |  30 +++
+ src/lib/ticketImage.ts                | 284 +++++++++++++++++++++
+ src/lib/types.ts                      |  53 ++--
+ src/lib/validation.ts                 |  55 +++-
+ src/server/security.ts                |   6 +
+ src/server/store.ts                   |  96 ++++++-
+ src/server/trips.ts                   |  73 ------
+ tests/e2e/v8-ticket-search.mjs        |  55 ----
+ tests/e2e/v9-tickets.mjs              | 114 +++++++++
+ tests/sim/congestion.ts               | 105 ++++++++
+ 32 files changed, 1586 insertions(+), 859 deletions(-)
+ create mode 100644 CHANGES_V9.md
+ create mode 100644 src/app/api/tickets/lookup/route.ts
+ delete mode 100644 src/app/api/trips/options/route.ts
+ delete mode 100644 src/app/api/trips/search/route.ts
+ create mode 100644 src/components/TicketActions.tsx
+ create mode 100644 src/components/TicketCard.tsx
+ create mode 100644 src/components/TicketDialog.tsx
+ create mode 100644 src/components/TicketFinder.tsx
+ create mode 100644 src/components/TicketIssuing.tsx
+ delete mode 100644 src/components/TicketSearch.tsx
+ create mode 100644 src/lib/brand.ts
+ create mode 100644 src/lib/ticketFormat.ts
+ create mode 100644 src/lib/ticketImage.ts
+ delete mode 100644 src/server/trips.ts
+ delete mode 100644 tests/e2e/v8-ticket-search.mjs
+ create mode 100644 tests/e2e/v9-tickets.mjs
+ create mode 100644 tests/sim/congestion.ts
+
+diff --git a/CHANGES_V9.md b/CHANGES_V9.md
+new file mode 100644
+index 0000000..56d892d
+--- /dev/null
++++ b/CHANGES_V9.md
+@@ -0,0 +1,39 @@
++# V9 - Premium ticket, issuing animation, "Find Your Ticket", smoother traffic
++
++## 1. Premium luxury ticket (`TicketCard.tsx`, `lib/ticketImage.ts`)
++Navy / gold / ivory boarding pass with lattice pattern, double gold border, true transparent perforation notches, tear-off stub,
++QR code of the ticket ID. Layout follows its own width (container queries): stacked on phones, landscape with stub on desktop / print.
++The college name (`lib/brand.ts`, wording taken verbatim from the livery constant in `three/Bus.tsx`: "Satkhira Govt Collage") is the
++header's main title; department and tour name sit under it.
++Printed fields (all from the database / bus configuration / route): college, department, passenger, phone, ticket ID, masked booking
++code, seat + seat location, departure (first route stop), destination (last route stop), departure date, departure time and point,
++coach, bus number, gender, status, issue time. Cancelled tickets get a stamp.
++Download = PNG drawn on a canvas from the same data and palette (`downloadTicketPng`); Print / Save as PDF uses print CSS.
++
++## 2. Booking flow (`BookingModal.tsx`, `TicketIssuing.tsx`)
++POST /api/bookings now also returns `ticket`, built from the committed row. Phases: form -> request in flight (button disabled, a
++synchronous lock blocks double submits, 30 s timeout) -> **only on success** a 1 s "Issuing your ticket" animation -> ticket dialog.
++Failures show an inline error and no animation. The dialog is kept alive although the seat becomes "booked" (it used to be closed by
++the seat-conflict effect). Dialogs render through a portal.
++
++## 3. Homepage "Find Your Ticket" (`TicketFinder.tsx`, POST /api/tickets/lookup)
++Replaces the trip search (components, /api/trips/*, tripSearchSchema removed). A header "Book a seat" button keeps /book reachable.
++* Ticket ID / booking code: KT26-XXXXXX (bookings.reference) or KUAKATA-XXXXXX (HMAC lookup in booking_codes).
++* Phone: phone (last 10 digits) AND passenger name.   * Name: passenger name AND (phone OR seat number).
++Exact match only (no LIKE / prefix), parameterised Drizzle queries, uniform "not found", nothing about other passengers returned.
++Rate limits (only misses count): 8 / 15 min per IP, 10 / 15 min per phone / ID / name, 400 / h global; 429 with a message.
++GET /api/bookings/[ref] (ticket page) is limited too (12 misses / 15 min / IP). Limiters are in memory (per instance).
++
++## 4. Traffic (`three/world/traffic.ts`)
++Diagnosis (tests/sim/congestion.ts): the bus was never stationary, but sat for minutes in platoons behind one slow vehicle because
++overtaking and lane changes were disabled in every congestion zone, zone slow-down was strong and gap acceptance never relaxed.
++Changes: softer zone factor (floor 0.3, wave trough 0.65); overtaking in congestion allowed when it pays off (passing lane not
++queued); "patience" - drivers held up for > 5 s accept progressively tighter (still safe) gaps; lane changes allowed up to jam 0.9;
++IDM headway 1.35 -> 1.25 s; initial speeds matched to the leader (removed start-up overlaps). The model has no traffic lights or
++signalised junctions; towns / markets / terminals / bridge approaches are modelled as congestion zones and kept.
++Results (before -> after, 6 seeds): Khulna 28 -> 49 km/h; whole journey 40 -> 54 km/h (34 vehicles); speed-and-horns.ts congestion
++average 27.3 -> 39.8 (low), 25.8 -> 33.6 (medium), 27.0 -> 31.4 (high); overlaps in the scenario suite 33 -> 0; open road
++still ~80 km/h, no vehicle was ever stuck with a free road ahead.
++
++## Tests
++`tests/sim/congestion.ts` (traffic scenarios), `tests/e2e/v9-tickets.mjs` (Playwright: search, download, booking + animation).
+diff --git a/README.md b/README.md
+index a6ccef6..0cbbe85 100644
+--- a/README.md
++++ b/README.md
+@@ -55,3 +55,7 @@ BASE=http://localhost:3000 ADMIN_USER=… ADMIN_PASS=… bash tests/api.sh
+ 
+ ## V7 notes
+ See `CHANGES_V7.md`. Horns are automatic (no horn button). Simulation test: `npx tsx tests/sim/speed-and-horns.ts`.
++
++## V9 notes
++
++See `CHANGES_V9.md`. Homepage = "Find Your Ticket" (retrieval of existing bookings; `/#/book` is reached with the "Book a seat" button). Tests: `npx tsx tests/sim/congestion.ts`, `tests/e2e/v9-tickets.mjs`.
+diff --git a/package.json b/package.json
+index 9c1c5f1..7c8e882 100644
+--- a/package.json
++++ b/package.json
+@@ -15,6 +15,7 @@
+     "@react-three/drei": "^10.7.9",
+     "@react-three/fiber": "^9.8.2",
+     "@types/opentype.js": "^1.3.10",
++    "@types/qrcode": "^1.5.6",
+     "@types/three": "^0.170.0",
+     "clsx": "^2.1.1",
+     "dotenv": "17.3.1",
+@@ -23,6 +24,7 @@
+     "next": "16.4.6",
+     "opentype.js": "^2.0.1",
+     "pg": "8.20.0",
++    "qrcode": "^1.5.4",
+     "react": "19.2.6",
+     "react-dom": "19.2.6",
+     "tailwind-merge": "^3.7.3",
+diff --git a/src/App.tsx b/src/App.tsx
+index f5ad113..58cf391 100644
+--- a/src/App.tsx
++++ b/src/App.tsx
+@@ -9,7 +9,7 @@ const TicketView = lazy(() => import("@/components/TicketView").then((m) => ({ d
+ const AdminClient = lazy(() => import("@/components/AdminClient").then((m) => ({ default: m.AdminClient })));
+ 
+ const TITLES: Record<string, string> = {
+-  home: "KUAKATA TOUR 2026 — Accounting Department Bus Seat Booking",
++  home: "Find Your Ticket — KUAKATA TOUR 2026",
+   book: "Explore the bus & book a seat — KUAKATA TOUR 2026",
+   ticket: "Your ticket — KUAKATA TOUR 2026",
+   admin: "Admin — KUAKATA TOUR 2026",
+diff --git a/src/app/api/bookings/[ref]/route.ts b/src/app/api/bookings/[ref]/route.ts
+index 04e1796..e8308e2 100644
+--- a/src/app/api/bookings/[ref]/route.ts
++++ b/src/app/api/bookings/[ref]/route.ts
+@@ -1,12 +1,24 @@
+ import { ApiError, run } from "@/server/http";
++import { clientIp, rateAllowed, rateFail } from "@/server/security";
+ import { getTicket } from "@/server/store";
+ 
+ export const dynamic = "force-dynamic";
+ 
+-export async function GET(_req: Request, ctx: { params: Promise<{ ref: string }> }) {
++const WINDOW = 15 * 60 * 1000;
++const MAX_MISSES = 12;
++
++/** Ticket by ticket ID (the ID is an unguessable secret; wrong guesses are rate limited per client address). */
++export async function GET(req: Request, ctx: { params: Promise<{ ref: string }> }) {
+   return run(async () => {
++    const key = `ref:${clientIp(req)}`;
++    if (!rateAllowed(key, MAX_MISSES)) throw new ApiError(429, "rate_limited", "Too many unsuccessful attempts. Please wait a few minutes and try again.");
+     const ref = decodeURIComponent((await ctx.params).ref).toUpperCase();
+-    if (!/^KT26-[A-Z0-9]{6}$/.test(ref)) throw new ApiError(404, "not_found", "Ticket not found.");
+-    return { body: { ticket: await getTicket(ref) } };
++    try {
++      if (!/^KT26-[A-Z0-9]{6}$/.test(ref)) throw new ApiError(404, "not_found", "Ticket not found.");
++      return { body: { ticket: await getTicket(ref) } };
++    } catch (e) {
++      if (e instanceof ApiError && e.code === "not_found") rateFail(key, WINDOW);
++      throw e;
++    }
+   });
+ }
+diff --git a/src/app/api/bookings/route.ts b/src/app/api/bookings/route.ts
+index cae0dd7..8b5e19c 100644
+--- a/src/app/api/bookings/route.ts
++++ b/src/app/api/bookings/route.ts
+@@ -1,7 +1,7 @@
+ import { bookingInputSchema } from "@/lib/validation";
+ import { assertSameOrigin, ApiError, readJson, run } from "@/server/http";
+ import { clientIp, rateAllowed, rateFail } from "@/server/security";
+-import { createBookingWithCode } from "@/server/store";
++import { createBookingWithCode, ticketsFromRows } from "@/server/store";
+ 
+ export const dynamic = "force-dynamic";
+ 
+@@ -18,6 +18,8 @@ export async function POST(req: Request) {
+     const input = bookingInputSchema.parse(await readJson(req));
+     try {
+       const r = await createBookingWithCode(input);
++      // The ticket is built from the row that was just committed to the database (never from the submitted form).
++      const [ticket] = await ticketsFromRows([r]);
+       return {
+         status: 201,
+         body: {
+@@ -28,6 +30,7 @@ export async function POST(req: Request) {
+             gender: r.gender,
+             status: r.bookingStatus,
+           },
++          ticket,
+         },
+       };
+     } catch (e) {
+diff --git a/src/app/api/tickets/lookup/route.ts b/src/app/api/tickets/lookup/route.ts
+new file mode 100644
+index 0000000..771cf85
+--- /dev/null
++++ b/src/app/api/tickets/lookup/route.ts
+@@ -0,0 +1,49 @@
++import { ticketLookupSchema } from "@/lib/validation";
++import { ApiError, assertSameOrigin, readJson, run } from "@/server/http";
++import { clientIp, rateAllowed, rateFail, rateRetryAfter } from "@/server/security";
++import { findTickets } from "@/server/store";
++
++export const dynamic = "force-dynamic";
++
++// Brute-force protection. Only lookups that find NOTHING count against a limit, so a passenger who finds their ticket is never blocked.
++const WINDOW = 15 * 60 * 1000;
++const MAX_MISSES_PER_IP = 8; // per client address
++const MAX_MISSES_PER_TARGET = 10; // per phone number / ticket ID / passenger name, from any address (stops distributed guessing)
++const MAX_MISSES_GLOBAL = 400; // all clients together
++
++/**
++ * POST /api/tickets/lookup  { method: "code" | "phone" | "name", ... }
++ * Returns the ticket(s) of the passenger who can prove the booking details, otherwise a deliberately uniform "not found".
++ */
++export async function POST(req: Request) {
++  return run(async () => {
++    assertSameOrigin(req);
++    const ip = `lookup:ip:${clientIp(req)}`;
++    if (!rateAllowed(ip, MAX_MISSES_PER_IP)) throw tooMany(ip);
++    if (!rateAllowed("lookup:global", MAX_MISSES_GLOBAL)) throw tooMany("lookup:global");
++
++    const input = ticketLookupSchema.parse(await readJson(req));
++    const target =
++      input.method === "code"
++        ? `lookup:code:${input.code.replace(/\s+/g, "").toUpperCase()}`
++        : input.method === "phone"
++          ? `lookup:phone:${input.phone.replace(/\D/g, "").slice(-10)}`
++          : `lookup:name:${input.name.replace(/\s+/g, " ").toLowerCase()}`;
++    if (!rateAllowed(target, MAX_MISSES_PER_TARGET)) throw tooMany(target);
++
++    const tickets = await findTickets(input);
++    if (!tickets.length) {
++      rateFail(ip, WINDOW);
++      rateFail(target, WINDOW);
++      rateFail("lookup:global", WINDOW * 4);
++      throw new ApiError(404, "not_found", "We could not find a booking that matches those details.");
++    }
++    return { body: { tickets } };
++  });
++}
++
++function tooMany(key: string) {
++  const wait = Math.max(1, rateRetryAfter(key));
++  const mins = Math.ceil(wait / 60);
++  return new ApiError(429, "rate_limited", `Too many unsuccessful searches. Please wait about ${mins} minute${mins === 1 ? "" : "s"} and try again.`);
++}
+diff --git a/src/app/api/trips/options/route.ts b/src/app/api/trips/options/route.ts
+deleted file mode 100644
+index 0d21d96..0000000
+--- a/src/app/api/trips/options/route.ts
++++ /dev/null
+@@ -1,9 +0,0 @@
+-import { run } from "@/server/http";
+-import { tripOptions } from "@/server/trips";
+-
+-export const dynamic = "force-dynamic";
+-
+-/** Stops + scheduled date used to fill the homepage ticket-search form. */
+-export async function GET() {
+-  return run(async () => ({ body: { ...(await tripOptions()) } }));
+-}
+diff --git a/src/app/api/trips/search/route.ts b/src/app/api/trips/search/route.ts
+deleted file mode 100644
+index 680f4f8..0000000
+--- a/src/app/api/trips/search/route.ts
++++ /dev/null
+@@ -1,14 +0,0 @@
+-import { tripSearchSchema } from "@/lib/validation";
+-import { run } from "@/server/http";
+-import { searchTrips } from "@/server/trips";
+-
+-export const dynamic = "force-dynamic";
+-
+-/** GET /api/trips/search?from=satkhira&to=kuakata&date=2026-06-12 */
+-export async function GET(req: Request) {
+-  return run(async () => {
+-    const q = new URL(req.url).searchParams;
+-    const input = tripSearchSchema.parse({ from: q.get("from") ?? "", to: q.get("to") ?? "", date: q.get("date") ?? "" });
+-    return { body: { ...(await searchTrips(input)) } };
+-  });
+-}
+diff --git a/src/app/globals.css b/src/app/globals.css
+index 8c2bbea..9810690 100644
+--- a/src/app/globals.css
++++ b/src/app/globals.css
+@@ -328,3 +328,83 @@ html { scroll-behavior: smooth; }
+ @media (prefers-reduced-motion: reduce) {
+   .loader-ring { animation-duration: 2.4s; }
+ }
++
++/* ------------------------------------------------------------------ */
++/*  Premium ticket                                                     */
++/* ------------------------------------------------------------------ */
++.ticket-wrap {
++  filter: drop-shadow(0 26px 34px rgba(0, 0, 0, 0.5));
++  -webkit-print-color-adjust: exact;
++  print-color-adjust: exact;
++}
++.ticket-wrap * {
++  -webkit-print-color-adjust: exact;
++  print-color-adjust: exact;
++}
++.ticket-shell {
++  --stub-w: 15rem;
++  --stub-h: 12rem;
++  --notch: 13px;
++  padding: 3px;
++  border-radius: 27px;
++  background: linear-gradient(135deg, #f2dca0, #b88a2e 50%, #f2dca0);
++  /* real half-circle cut-outs at the perforation (transparent, so they work on any background) */
++  -webkit-mask:
++    radial-gradient(circle var(--notch) at 0 calc(100% - var(--stub-h) - 3px), #0000 97%, #000),
++    radial-gradient(circle var(--notch) at 100% calc(100% - var(--stub-h) - 3px), #0000 97%, #000);
++  -webkit-mask-composite: source-in;
++  mask:
++    radial-gradient(circle var(--notch) at 0 calc(100% - var(--stub-h) - 3px), #0000 97%, #000),
++    radial-gradient(circle var(--notch) at 100% calc(100% - var(--stub-h) - 3px), #0000 97%, #000);
++  mask-composite: intersect;
++}
++@container (min-width: 42rem) {
++  .ticket-shell {
++    -webkit-mask:
++      radial-gradient(circle var(--notch) at calc(100% - var(--stub-w) - 3px) 0, #0000 97%, #000),
++      radial-gradient(circle var(--notch) at calc(100% - var(--stub-w) - 3px) 100%, #0000 97%, #000);
++    -webkit-mask-composite: source-in;
++    mask:
++      radial-gradient(circle var(--notch) at calc(100% - var(--stub-w) - 3px) 0, #0000 97%, #000),
++      radial-gradient(circle var(--notch) at calc(100% - var(--stub-w) - 3px) 100%, #0000 97%, #000);
++    mask-composite: intersect;
++  }
++}
++
++/* Ticket issuing animation */
++@keyframes issue-bar {
++  from { transform: scaleX(0); }
++  to { transform: scaleX(1); }
++}
++.issue-bar {
++  transform-origin: left center;
++  animation: issue-bar 1s cubic-bezier(0.4, 0, 0.2, 1) forwards;
++}
++@keyframes ticket-reveal {
++  from { opacity: 0; transform: translateY(18px) scale(0.985); }
++  to { opacity: 1; transform: none; }
++}
++.ticket-reveal { animation: ticket-reveal 0.55s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
++@media (prefers-reduced-motion: reduce) {
++  .ticket-reveal { animation: none; }
++  .issue-bar { animation-duration: 0.01s; }
++}
++
++@media print {
++  .print-reset {
++    position: static !important;
++    overflow: visible !important;
++    height: auto !important;
++    max-height: none !important;
++    background: none !important;
++    backdrop-filter: none !important;
++    -webkit-backdrop-filter: none !important;
++  }
++  .ticket-wrap {
++    filter: none !important;
++  }
++  @page {
++    size: A4 landscape;
++    margin: 10mm;
++  }
++}
+diff --git a/src/components/BookingExperience.tsx b/src/components/BookingExperience.tsx
+index 7e8f9ba..aa2e58a 100644
+--- a/src/components/BookingExperience.tsx
++++ b/src/components/BookingExperience.tsx
+@@ -1,11 +1,11 @@
+ "use client";
+ 
+-import { dynamic, Link, useRouter } from "@/lib/nav";
++import { dynamic, Link } from "@/lib/nav";
+ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+ import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Box, Bus, ChevronLeft, ChevronRight, Eye, House, Map as MapIcon, MousePointerClick, ScanEye, Ticket, Undo2, Volume2, VolumeX, X, type LucideIcon } from "lucide-react";
+ import { JourneyAudio } from "@/lib/audio";
+ import { getVehicleAudio, useAudioUi } from "@/lib/vehicleAudio";
+-import { buildLayout, DEFAULT_CONFIG, STATUS_COLORS, type Gender, type SeatStatus } from "@/lib/layout";
++import { buildLayout, DEFAULT_CONFIG, STATUS_COLORS, type Gender, type SeatDef, type SeatStatus } from "@/lib/layout";
+ import { useSeats } from "@/lib/useSeats";
+ import { hasWebGL } from "@/lib/webgl";
+ import { BookingModal } from "./BookingModal";
+@@ -41,7 +41,6 @@ const VIEWS: { id: ViewName; label: string; icon: LucideIcon }[] = [
+ const NO_GENDERS: Record<string, Gender> = {};
+ 
+ export function BookingExperience() {
+-  const router = useRouter();
+   const { data, refresh } = useSeats(null, 5000);
+   const config = data?.config ?? DEFAULT_CONFIG;
+   const booked = data?.bookedSeats;
+@@ -61,6 +60,10 @@ export function BookingExperience() {
+   const muted = useAudioUi().muted;
+   const [toast, setToast] = useState<{ msg: string; tone: "info" | "error" } | null>(null);
+   const [booking, setBooking] = useState(false);
++  // The seat the open booking dialog belongs to. It must outlive the seat selection: once the booking is saved the seat counts as taken,
++  // the selection is cleared, but the issuing animation and the ticket still have to stay on screen.
++  const [bookingSeat, setBookingSeat] = useState<SeatDef | null>(null);
++  const justBooked = useRef<string | null>(null);
+   const audio = useRef<JourneyAudio | null>(null);
+   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+ 
+@@ -98,12 +101,13 @@ export function BookingExperience() {
+     const gone = !layout.seats.some((s) => s.label === selected);
+     const taken = status[selected] === "booked" || status[selected] === "blocked";
+     if (gone || taken) {
++      const mine = justBooked.current === selected; // our own booking has just been saved: not a conflict
+       // eslint-disable-next-line react-hooks/set-state-in-effect
+       setSelected(null);
+       setMode("overview");
+-      setBooking(false);
++      if (!mine) setBooking(false);
+       audio.current?.setPlaying(false);
+-      if (taken) flash(`Seat ${selected} was just reserved by someone else.`, "error");
++      if (taken && !mine) flash(`Seat ${selected} was just reserved by someone else.`, "error");
+     }
+   }, [status, selected, layout, flash]);
+ 
+@@ -314,7 +318,7 @@ export function BookingExperience() {
+                     <Eye className="h-4 w-4" aria-hidden /> Preview
+                   </button>
+                 )}
+-                <button className="btn btn-gold" onClick={() => setBooking(true)}>
++                <button className="btn btn-gold" onClick={() => { setBookingSeat(seat); setBooking(true); }}>
+                   <Ticket className="h-4 w-4" aria-hidden /> Book seat
+                 </button>
+               </div>
+@@ -336,7 +340,7 @@ export function BookingExperience() {
+                 <ChevronRight className="h-5 w-5" aria-hidden />
+               </button>
+               <ViewMenu options={VIEWS} active={view.name} onSelect={(id) => setView((c) => ({ name: id, n: c.n + 1 }))} placement="up" compact />
+-              <button className="btn btn-gold !min-h-11 shrink-0 !px-4" onClick={() => setBooking(true)}>
++              <button className="btn btn-gold !min-h-11 shrink-0 !px-4" onClick={() => { setBookingSeat(seat); setBooking(true); }}>
+                 <Ticket className="h-4 w-4" aria-hidden /> Book
+               </button>
+             </div>
+@@ -344,19 +348,24 @@ export function BookingExperience() {
+         </div>
+       </div>
+ 
+-      {booking && seat && (
++      {booking && bookingSeat && (
+         <BookingModal
+-          seat={seat}
+-          onClose={() => setBooking(false)}
++          seat={bookingSeat}
++          onClose={() => {
++            setBooking(false);
++            setBookingSeat(null);
++            justBooked.current = null;
++          }}
+           onConflict={() => {
+             refresh();
+           }}
+-          onSuccess={(ref) => {
++          onBooked={(ticket) => {
++            justBooked.current = ticket.seatLabel;
+             try {
+-              localStorage.setItem("kt26:lastTicket", ref);
++              localStorage.setItem("kt26:lastTicket", ticket.reference);
+             } catch {}
+             audio.current?.setPlaying(false);
+-            router.push(`/ticket/${ref}`);
++            refresh();
+           }}
+         />
+       )}
+diff --git a/src/components/BookingModal.tsx b/src/components/BookingModal.tsx
+index 8c91abc..d60cd01 100644
+--- a/src/components/BookingModal.tsx
++++ b/src/components/BookingModal.tsx
+@@ -4,17 +4,27 @@ import { X } from "lucide-react";
+ 
+ import { useEffect, useRef, useState } from "react";
+ import { type Gender, type SeatDef } from "@/lib/layout";
++import type { TicketData } from "@/lib/types";
+ import { GenderPicker } from "./GenderPicker";
++import { TicketDialog } from "./TicketDialog";
++import { TicketIssuing } from "./TicketIssuing";
++
++/** How long the "issuing your ticket" animation is shown after the booking has been saved. */
++const ISSUE_MS = 1000;
++/** A request that has not answered after this long is abandoned (the passenger is told to check before retrying). */
++const REQUEST_TIMEOUT_MS = 30000;
++type Phase = "form" | "saving" | "issuing" | "ticket";
+ 
+ export function BookingModal({
+   seat,
+   onClose,
+-  onSuccess,
++  onBooked,
+   onConflict,
+ }: {
+   seat: SeatDef;
+   onClose: () => void;
+-  onSuccess: (reference: string) => void;
++  /** called as soon as the booking is saved in the database (seat map refresh, audio, ...) */
++  onBooked: (ticket: TicketData) => void;
+   onConflict: () => void;
+ }) {
+   const [form, setForm] = useState<{ passengerName: string; gender: Gender | ""; bookingCode: string; phone: string }>({
+@@ -24,16 +34,30 @@ export function BookingModal({
+     phone: "",
+   });
+   const [errors, setErrors] = useState<Record<string, string>>({});
+-  const [busy, setBusy] = useState(false);
++  const [phase, setPhase] = useState<Phase>("form");
++  const [ticket, setTicket] = useState<TicketData | null>(null);
+   const [formError, setFormError] = useState<string | null>(null);
+   const first = useRef<HTMLInputElement>(null);
++  /** synchronous guard: React state updates are async, so a double click could otherwise send two requests */
++  const lock = useRef(false);
++  const alive = useRef(true);
++  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
++  const busy = phase === "saving" || phase === "issuing";
++
++  useEffect(() => {
++    alive.current = true;
++    return () => {
++      alive.current = false;
++      if (timer.current) clearTimeout(timer.current);
++    };
++  }, []);
+ 
+   useEffect(() => {
+-    first.current?.focus();
++    if (phase === "form") first.current?.focus();
+     const onKey = (e: KeyboardEvent) => e.key === "Escape" && !busy && onClose();
+     window.addEventListener("keydown", onKey);
+     return () => window.removeEventListener("keydown", onKey);
+-  }, [busy, onClose]);
++  }, [busy, onClose, phase]);
+ 
+   const set = (k: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) =>
+     setForm((f) => ({ ...f, [k]: e.target.value }));
+@@ -50,31 +74,73 @@ export function BookingModal({
+ 
+   const submit = async (e: React.FormEvent) => {
+     e.preventDefault();
++    if (lock.current || busy) return; // duplicate submission while a request is being processed
+     setFormError(null);
+     if (!validate()) return;
+-    setBusy(true);
++    lock.current = true;
++    setPhase("saving");
++    const ctl = new AbortController();
++    const abort = setTimeout(() => ctl.abort(), REQUEST_TIMEOUT_MS);
+     try {
+       const r = await fetch("/api/bookings", {
+         method: "POST",
+         headers: { "Content-Type": "application/json" },
+         body: JSON.stringify({ seatLabel: seat.label, ...form }),
++        signal: ctl.signal,
+       });
+-      const j = await r.json();
++      let j: { ticket?: TicketData; error?: string; code?: string; fields?: Record<string, string> } = {};
++      try {
++        j = await r.json();
++      } catch {
++        /* non-JSON error page */
++      }
++      if (!alive.current) return;
++      if (r.ok && j.ticket) {
++        // The booking is committed. Only now does the ~1 s loading animation start, and the ticket shown afterwards is the very
++        // object the server built from the saved row.
++        const saved = j.ticket;
++        setTicket(saved);
++        setPhase("issuing");
++        onBooked(saved);
++        timer.current = setTimeout(() => alive.current && setPhase("ticket"), ISSUE_MS);
++        return; // the lock stays closed: this booking is done
++      }
++      lock.current = false;
++      setPhase("form");
+       if (r.ok) {
+-        onSuccess(j.booking.reference);
++        setFormError("The server sent an unexpected answer. Please check Find Your Ticket on the home page before trying again.");
+         return;
+       }
+       if (j.fields) setErrors(j.fields);
+       setFormError(j.error ?? "Booking failed. Please try again.");
+       if (j.code === "seat_taken" || j.code === "seat_blocked") onConflict();
+-      if (["invalid_code", "code_used", "code_revoked"].includes(j.code)) setErrors((er) => ({ ...er, bookingCode: j.error }));
+-    } catch {
+-      setFormError("Network problem. Please check your connection and try again.");
++      if (["invalid_code", "code_used", "code_revoked"].includes(j.code ?? "")) setErrors((er) => ({ ...er, bookingCode: j.error ?? "Invalid booking code" }));
++    } catch (err) {
++      if (!alive.current) return;
++      lock.current = false;
++      setPhase("form");
++      setFormError(
++        (err as { name?: string })?.name === "AbortError"
++          ? "The server took too long to answer. Before trying again, check Find Your Ticket on the home page in case the booking went through."
++          : "Network problem. Please check your connection and try again.",
++      );
+     } finally {
+-      setBusy(false);
++      clearTimeout(abort);
+     }
+   };
+ 
++  if (phase === "issuing" && ticket) return <TicketIssuing seatLabel={ticket.seatLabel} />;
++  if (phase === "ticket" && ticket)
++    return (
++      <TicketDialog
++        tickets={[ticket]}
++        title="Your ticket is ready"
++        note="Your booking is confirmed and saved. Download or print the ticket and keep your ticket ID safe; you can always retrieve it from the home page."
++        closeLabel="Done"
++        onClose={onClose}
++      />
++    );
++
+   return (
+     <div className="fixed inset-0 z-50 grid place-items-end bg-black/65 backdrop-blur-sm sm:place-items-center" onClick={() => !busy && onClose()}>
+       <form
+@@ -141,7 +207,7 @@ export function BookingModal({
+         )}
+ 
+         <button type="submit" disabled={busy} className="btn btn-gold mt-6 w-full py-4 text-base">
+-          {busy ? "Verifying code & reserving…" : `Reserve seat ${seat.label}`}
++          {phase === "saving" ? "Verifying code & reserving…" : `Reserve seat ${seat.label}`}
+         </button>
+         <p className="mt-3 text-center text-[11px] text-slate-500">Your code is only consumed when the booking succeeds. Your details are visible only to the tour organisers.</p>
+       </form>
+diff --git a/src/components/LandingClient.tsx b/src/components/LandingClient.tsx
+index 49fbfa6..67ec64d 100644
+--- a/src/components/LandingClient.tsx
++++ b/src/components/LandingClient.tsx
+@@ -1,14 +1,15 @@
+ "use client";
+ 
+-import { dynamic, useRouter } from "@/lib/nav";
++import { dynamic, Link } from "@/lib/nav";
+ import { useEffect, useState } from "react";
+-import { Ticket } from "lucide-react";
++import { Armchair } from "lucide-react";
+ import { DEFAULT_CONFIG, type Gender } from "@/lib/layout";
+ import type { SeatsPayload } from "@/lib/types";
+ import { useSeats } from "@/lib/useSeats";
+ import { hasWebGL } from "@/lib/webgl";
+ import { isSceneWarm, Loader, markSceneWarm } from "./Loader";
+-import { TicketSearch } from "./TicketSearch";
++import { TicketFinder } from "./TicketFinder";
++import { COLLEGE_NAME, DEPARTMENT_NAME, TOUR_NAME } from "@/lib/brand";
+ 
+ const NO_BOOKED: string[] = [];
+ const NO_GENDERS: Record<string, Gender> = {};
+@@ -42,12 +43,10 @@ function FallbackBus() {
+ 
+ export function LandingClient({ initial }: { initial: SeatsPayload | null }) {
+   const { data } = useSeats(initial, 15000);
+-  const router = useRouter();
+   const [ready, setReady] = useState(false);
+   // when the 3D scene has already been shown in this tab (page navigation), the loading screen is skipped entirely
+   const [gone, setGone] = useState(isSceneWarm);
+   const [webgl, setWebgl] = useState(true);
+-  const [ref, setRef] = useState("");
+ 
+   useEffect(() => {
+     // eslint-disable-next-line react-hooks/set-state-in-effect
+@@ -91,51 +90,38 @@ export function LandingClient({ initial }: { initial: SeatsPayload | null }) {
+           <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-ink/75 via-ink/35 to-ink/90" />
+         </div>
+ 
+-        <header className="pointer-events-none flex items-center px-5 pt-5 sm:px-10 sm:pt-7">
+-          <div className="pointer-events-auto flex items-center gap-3">
+-            <span className="grid h-9 w-9 place-items-center rounded-xl border border-gold/50 bg-gold/10 font-display text-lg text-gold">K</span>
+-            <div className="leading-tight">
+-              <p className="font-display text-sm tracking-[0.2em] text-white">KUAKATA TOUR 2026</p>
+-              <p className="text-[10px] uppercase tracking-[0.28em] text-slate-300">Accounting Department</p>
++        <header className="pointer-events-none flex items-center justify-between gap-3 px-5 pt-5 sm:px-10 sm:pt-7">
++          <div className="pointer-events-auto flex min-w-0 items-center gap-3">
++            <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl border border-gold/50 bg-gold/10 font-display text-lg text-gold">K</span>
++            <div className="min-w-0 leading-tight">
++              <p className="truncate font-display text-sm tracking-[0.2em] text-white">{TOUR_NAME.toUpperCase()}</p>
++              <p className="truncate text-[10px] uppercase tracking-[0.24em] text-slate-300">
++                {COLLEGE_NAME} &middot; {DEPARTMENT_NAME}
++              </p>
+             </div>
+           </div>
++          <Link href="/book" className="book-cta pointer-events-auto shrink-0" onMouseEnter={prefetchBooking} onFocus={prefetchBooking} onTouchStart={prefetchBooking}>
++            <Armchair className="h-4 w-4" aria-hidden /> Book a seat
++          </Link>
+         </header>
+ 
+         <div className="pointer-events-none flex flex-1 flex-col items-center justify-center px-4 pb-10 pt-8 sm:px-8">
+-          <div className="rise w-full max-w-5xl text-center">
+-            <p className="mb-3 text-[11px] font-semibold uppercase tracking-[0.24em] text-gold-soft">Educational trip · Kuakata, Bangladesh</p>
+-            <h1 className="font-display text-[2rem] font-medium leading-[1.08] tracking-tight text-white sm:text-5xl">
+-              Find your seat to <span className="text-gold">Kuakata</span>
++          <div className="rise w-full max-w-3xl text-center">
++            <p className="mb-3 text-[11px] font-semibold uppercase tracking-[0.24em] text-gold-soft">Existing bookings &middot; {TOUR_NAME}</p>
++            <h1 className="font-display text-[2.1rem] font-medium leading-[1.08] tracking-tight text-white sm:text-5xl">
++              Find Your <span className="text-gold">Ticket</span>
+             </h1>
+-            <p className="mx-auto mt-3 mb-7 max-w-md text-[15px] leading-relaxed text-slate-300">Choose where you board, where you get off and your travel date.</p>
+-            <TicketSearch onWarm={prefetchBooking} />
++            <p className="mx-auto mb-7 mt-3 max-w-md text-[15px] leading-relaxed text-slate-300">Already booked? Retrieve your ticket using your booking information.</p>
++            <TicketFinder />
+           </div>
+         </div>
+       </section>
+ 
+       {/* ----------------------------- FOOTER ----------------------------- */}
+-      <footer className="mx-auto flex max-w-3xl flex-col items-center gap-4 px-5 pb-8 pt-6 sm:px-10">
+-        <form
+-          className="glass flex w-full max-w-md items-center gap-2 rounded-full p-1.5 pl-4"
+-          onSubmit={(e) => {
+-            e.preventDefault();
+-            if (ref.trim()) router.push(`/ticket/${encodeURIComponent(ref.trim().toUpperCase())}`);
+-          }}
+-        >
+-          <Ticket className="h-4 w-4 shrink-0 text-slate-400" aria-hidden />
+-          <input
+-            className="min-w-0 flex-1 bg-transparent text-sm uppercase tracking-widest text-white outline-none placeholder:normal-case placeholder:tracking-normal placeholder:text-slate-500"
+-            placeholder="Already booked? Enter KT26-XXXXXX"
+-            value={ref}
+-            onChange={(e) => setRef(e.target.value)}
+-            maxLength={14}
+-            aria-label="Booking reference"
+-          />
+-          <button className="btn btn-ghost btn-sm" type="submit">
+-            View ticket
+-          </button>
+-        </form>
+-        <p className="text-center text-xs text-slate-500">Kuakata Tour 2026 · Accounting Department · Private educational trip</p>
++      <footer className="mx-auto flex max-w-3xl flex-col items-center gap-2 px-5 pb-8 pt-6 sm:px-10">
++        <p className="text-center text-xs text-slate-500">
++          {TOUR_NAME} &middot; {COLLEGE_NAME} &middot; {DEPARTMENT_NAME} &middot; Private educational trip
++        </p>
+       </footer>
+     </main>
+   );
+diff --git a/src/components/TicketActions.tsx b/src/components/TicketActions.tsx
+new file mode 100644
+index 0000000..0d145cc
+--- /dev/null
++++ b/src/components/TicketActions.tsx
+@@ -0,0 +1,41 @@
++"use client";
++
++import { AlertCircle, Download, Loader2, Printer } from "lucide-react";
++import { useState } from "react";
++import { downloadTicketPng } from "@/lib/ticketImage";
++import type { TicketData } from "@/lib/types";
++
++export function TicketActions({ ticket, children }: { ticket: TicketData; children?: React.ReactNode }) {
++  const [busy, setBusy] = useState(false);
++  const [err, setErr] = useState<string | null>(null);
++  const download = async () => {
++    setErr(null);
++    setBusy(true);
++    try {
++      await downloadTicketPng(ticket);
++    } catch {
++      setErr("The ticket image could not be created in this browser. Use Print / Save as PDF instead.");
++    } finally {
++      setBusy(false);
++    }
++  };
++  return (
++    <div className="no-print">
++      <div className="mt-7 flex flex-wrap justify-center gap-3">
++        <button type="button" onClick={download} disabled={busy} className="btn btn-gold">
++          {busy ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <Download className="h-4 w-4" aria-hidden />}
++          {busy ? "Preparing image" : "Download ticket"}
++        </button>
++        <button type="button" onClick={() => window.print()} className="btn btn-ghost">
++          <Printer className="h-4 w-4" aria-hidden /> Print / Save as PDF
++        </button>
++        {children}
++      </div>
++      {err && (
++        <p role="alert" className="mx-auto mt-4 flex max-w-md items-start gap-2 rounded-xl border border-red-400/40 bg-red-500/10 px-3 py-2.5 text-sm text-red-200">
++          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden /> {err}
++        </p>
++      )}
++    </div>
++  );
++}
+diff --git a/src/components/TicketCard.tsx b/src/components/TicketCard.tsx
+new file mode 100644
+index 0000000..0362821
+--- /dev/null
++++ b/src/components/TicketCard.tsx
+@@ -0,0 +1,158 @@
++"use client";
++
++import { Bus, Check, X } from "lucide-react";
++import { useEffect, useState } from "react";
++import { COLLEGE_NAME, DEPARTMENT_NAME, TOUR_NAME } from "@/lib/brand";
++import { formatIssued, formatTravelDate, genderLabel, isConfirmed, statusLabel, ticketQr } from "@/lib/ticketFormat";
++import type { TicketData } from "@/lib/types";
++
++const LATTICE =
++  "url(\"data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='36' height='36'><path d='M0 18 18 0 36 18 18 36Z' fill='none' stroke='%23e3b95a' stroke-opacity='0.14'/></svg>\")";
++const LATTICE_BODY =
++  "url(\"data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='34' height='34'><path d='M0 0 34 34M34 0 0 34' stroke='%23b88a2e' stroke-opacity='0.07'/></svg>\")";
++
++function Field({ label, children, className = "", mono }: { label: string; children: React.ReactNode; className?: string; mono?: boolean }) {
++  return (
++    <div className={`min-w-0 ${className}`}>
++      <p className="text-[9.5px] font-bold uppercase tracking-[0.24em] text-[#8a7a52]">{label}</p>
++      <p className={`mt-1 break-words font-bold leading-snug text-[#0b1730] ${mono ? "font-mono text-[15px] tracking-wide" : "font-display text-[17px] @2xl:text-[19px]"}`}>{children}</p>
++    </div>
++  );
++}
++
++/**
++ * The premium luxury-coach ticket. Everything shown is read from the `ticket` prop, which comes from the database via the
++ * booking / lookup API. The layout follows the width of its own container (container queries), so it is a stacked
++ * boarding pass on a phone and a landscape ticket with a tear-off stub on a desktop or when printed.
++ */
++export function TicketCard({ ticket: t, className = "" }: { ticket: TicketData; className?: string }) {
++  const [qr, setQr] = useState<string | null>(null);
++  useEffect(() => {
++    let alive = true;
++    ticketQr(t.reference)
++      .then((u) => alive && setQr(u))
++      .catch(() => alive && setQr(null));
++    return () => {
++      alive = false;
++    };
++  }, [t.reference]);
++
++  const ok = isConfirmed(t);
++
++  return (
++    <div className={`ticket-wrap print-area @container w-full text-left ${className}`}>
++      <article className="ticket-shell" aria-label={`Ticket ${t.reference}, seat ${t.seatLabel}`}>
++        <div className="rounded-[24px] bg-[#fbf7ec] text-[#0b1730]" style={{ backgroundImage: LATTICE_BODY }}>
++          <div className="relative overflow-hidden rounded-[22px]">
++            {/* ---------------------------------- header ---------------------------------- */}
++            <header className="relative bg-gradient-to-r from-[#0b1730] to-[#16305c] px-5 pb-5 pt-5 @2xl:px-9 @2xl:pb-6 @2xl:pt-7" style={{ backgroundImage: `${LATTICE}, linear-gradient(90deg,#0b1730,#16305c)` }}>
++              <div className="flex items-start justify-between gap-4">
++                <div className="min-w-0">
++                  <p className="text-[9.5px] font-bold uppercase tracking-[0.34em] text-[#e3b95a] @md:text-[11px]">Luxury coach &middot; Boarding pass</p>
++                  <h2 className="mt-2 font-display text-[1.35rem] font-bold uppercase leading-[1.1] tracking-[0.06em] text-white @md:text-[1.75rem] @2xl:text-[2.6rem]">{COLLEGE_NAME}</h2>
++                  <div className="my-2.5 h-[3px] w-14 bg-[#e3b95a] @2xl:my-3" aria-hidden />
++                  <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-[#f2dca0] @md:text-xs @2xl:text-[13px] @2xl:tracking-[0.26em]">
++                    {DEPARTMENT_NAME} <span className="mx-1 text-[#e3b95a]">&middot;</span> {TOUR_NAME}
++                  </p>
++                </div>
++                <div className="hidden shrink-0 @md:block" aria-hidden>
++                  <div className="grid h-[58px] w-[58px] place-items-center rounded-full border-2 border-[#e3b95a] @2xl:h-[84px] @2xl:w-[84px]">
++                    <div className="grid h-[48px] w-[48px] place-items-center rounded-full border border-[#e3b95a]/60 font-display text-[28px] font-bold text-[#e3b95a] @2xl:h-[72px] @2xl:w-[72px] @2xl:text-[42px]">K</div>
++                  </div>
++                </div>
++              </div>
++            </header>
++            <div className="h-[5px] bg-[#d4a94a]" />
++
++            <div className="grid @2xl:grid-cols-[1fr_var(--stub-w)]">
++              {/* ---------------------------------- main ---------------------------------- */}
++              <div className="relative">
++                {/* route */}
++                <div className="flex items-end justify-between gap-3 bg-[#0b1730]/[0.04] px-5 py-4 @2xl:px-9 @2xl:py-5">
++                  <div className="min-w-0">
++                    <p className="text-[9.5px] font-bold uppercase tracking-[0.24em] text-[#8a7a52]">Departure</p>
++                    <p className="mt-1 truncate font-display text-[1.35rem] font-bold leading-none @2xl:text-[2rem]">{t.from}</p>
++                  </div>
++                  <div className="relative mb-1 flex min-w-8 flex-1 items-center justify-center" aria-hidden>
++                    <span className="absolute inset-x-0 top-1/2 border-t-2 border-dotted border-[#d4a94a]" />
++                    <span className="relative grid h-8 w-12 place-items-center rounded-lg bg-[#0b1730] text-[#f2dca0] @2xl:h-9 @2xl:w-14">
++                      <Bus className="h-[18px] w-[18px]" />
++                    </span>
++                  </div>
++                  <div className="min-w-0 text-right">
++                    <p className="text-[9.5px] font-bold uppercase tracking-[0.24em] text-[#8a7a52]">Destination</p>
++                    <p className="mt-1 truncate font-display text-[1.35rem] font-bold leading-none @2xl:text-[2rem]">{t.to}</p>
++                  </div>
++                </div>
++                <div className="mx-5 h-px bg-[#d4a94a]/70 @2xl:mx-9" />
++
++                <div className="grid grid-cols-2 gap-x-5 gap-y-4 px-5 py-5 @2xl:grid-cols-6 @2xl:px-9 @2xl:py-6">
++                  <div className="col-span-2 min-w-0 @2xl:col-span-4">
++                    <p className="text-[9.5px] font-bold uppercase tracking-[0.24em] text-[#8a7a52]">Passenger</p>
++                    <p className="mt-1 break-words font-display text-[1.6rem] font-bold leading-tight @2xl:text-[2.1rem]">{t.passengerName}</p>
++                  </div>
++                  <Field className="col-span-2" label="Phone">
++                    {t.phone ?? "Not provided"}
++                  </Field>
++
++                  <Field className="col-span-1 @2xl:col-span-2" label="Departure date">
++                    {formatTravelDate(t.departureDate)}
++                  </Field>
++                  <Field className="col-span-1 @2xl:col-span-2" label="Departure time & point">
++                    {t.departure}
++                  </Field>
++                  <Field className="col-span-2 @2xl:col-span-2" label="Gender">
++                    {genderLabel(t.gender)}
++                  </Field>
++
++                  <Field className="col-span-2" label="Coach">
++                    {t.busName} &middot; {t.busType}
++                  </Field>
++                  <Field className="col-span-1 @2xl:col-span-2" label="Bus number">
++                    {t.busNumber}
++                  </Field>
++                  <Field className="col-span-1 @2xl:col-span-2" label="Booking code" mono>
++                    {t.bookingCode ?? "Issued by organiser"}
++                  </Field>
++
++                  <Field className="col-span-2 @2xl:col-span-4" label="Seat location">
++                    <span className="text-[14px] font-medium">{t.seatDescription || "Reserved seat"}</span>
++                  </Field>
++                  <Field className="col-span-2" label="Issued">
++                    <span className="text-[14px] font-medium">{formatIssued(t.bookedAt)}</span>
++                  </Field>
++                </div>
++
++                {!ok && (
++                  <div className="pointer-events-none absolute inset-0 grid place-items-center overflow-hidden" aria-hidden>
++                    <span className="-rotate-12 select-none text-[3.4rem] font-extrabold uppercase tracking-[0.2em] text-[#c23b3b]/15 @2xl:text-[6rem]">{statusLabel(t)}</span>
++                  </div>
++                )}
++              </div>
++
++              {/* ---------------------------------- stub ---------------------------------- */}
++              <aside className="ticket-stub relative flex h-[var(--stub-h)] items-center justify-between gap-3 border-t-2 border-dashed border-[#cdbd8c] bg-[#f1e8cf] px-5 py-4 @2xl:h-auto @2xl:flex-col @2xl:justify-center @2xl:gap-3 @2xl:border-l-2 @2xl:border-t-0 @2xl:px-4 @2xl:py-6">
++                <div className="text-center">
++                  <p className="text-[9.5px] font-bold uppercase tracking-[0.3em] text-[#8a7a52]">Seat</p>
++                  <p className="font-display text-[3.4rem] font-bold leading-none @2xl:text-[5.5rem]">{t.seatLabel}</p>
++                  <span className={`mt-2 inline-flex items-center gap-1 rounded-full px-3.5 py-1.5 text-[11px] font-extrabold tracking-[0.14em] text-white ${ok ? "bg-[#14805f]" : "bg-[#c23b3b]"}`}>
++                    {ok ? <Check className="h-3.5 w-3.5" aria-hidden /> : <X className="h-3.5 w-3.5" aria-hidden />}
++                    {statusLabel(t)}
++                  </span>
++                </div>
++                <div className="flex flex-col items-center text-center">
++                  <div className="grid h-[92px] w-[92px] place-items-center rounded-xl bg-white p-2 @2xl:h-[122px] @2xl:w-[122px]">
++                    {/* eslint-disable-next-line @next/next/no-img-element */}
++                    {qr ? <img src={qr} alt={`QR code of ticket ${t.reference}`} className="h-full w-full" /> : <span className="h-full w-full animate-pulse rounded bg-[#0b1730]/10" />}
++                  </div>
++                  <p className="mt-2 text-[9px] font-bold uppercase tracking-[0.26em] text-[#8a7a52]">Ticket ID</p>
++                  <p className="font-mono text-[15px] font-bold tracking-[0.1em] @2xl:text-[17px]">{t.reference}</p>
++                </div>
++              </aside>
++            </div>
++          </div>
++        </div>
++      </article>
++    </div>
++  );
++}
+diff --git a/src/components/TicketDialog.tsx b/src/components/TicketDialog.tsx
+new file mode 100644
+index 0000000..fcb46fd
+--- /dev/null
++++ b/src/components/TicketDialog.tsx
+@@ -0,0 +1,76 @@
++"use client";
++
++import { X } from "lucide-react";
++import { useEffect, useRef, useState } from "react";
++import { createPortal } from "react-dom";
++import type { TicketData } from "@/lib/types";
++import { TicketActions } from "./TicketActions";
++import { TicketCard } from "./TicketCard";
++
++/** Full-screen ticket viewer with download / print. Used after a booking and after a ticket lookup. */
++export function TicketDialog({
++  tickets,
++  onClose,
++  title,
++  note,
++  closeLabel = "Close",
++}: {
++  tickets: TicketData[];
++  onClose: () => void;
++  title: string;
++  note?: string;
++  closeLabel?: string;
++}) {
++  const [i, setI] = useState(0);
++  const closeRef = useRef<HTMLButtonElement>(null);
++  const t = tickets[Math.min(i, tickets.length - 1)];
++
++  useEffect(() => {
++    closeRef.current?.focus();
++    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
++    window.addEventListener("keydown", onKey);
++    const prev = document.body.style.overflow;
++    document.body.style.overflow = "hidden";
++    return () => {
++      window.removeEventListener("keydown", onKey);
++      document.body.style.overflow = prev;
++    };
++  }, [onClose]);
++
++  // Portal: an animated / transformed ancestor (e.g. the hero's .rise) would otherwise become the containing block of this fixed overlay.
++  if (typeof document === "undefined") return null;
++  return createPortal(
++    <div role="dialog" aria-modal="true" aria-label={title} className="print-reset fixed inset-0 z-[60] overflow-y-auto bg-[#050912]/90 backdrop-blur-md">
++      <div className="mx-auto flex min-h-full w-full max-w-4xl flex-col justify-center px-3 py-6 sm:px-6 sm:py-10">
++        <div className="no-print mb-6 flex items-start justify-between gap-4">
++          <div className="min-w-0">
++            <p className="text-[11px] font-semibold uppercase tracking-[0.26em] text-gold">Kuakata Tour 2026</p>
++            <h2 className="mt-1 font-display text-2xl text-white sm:text-3xl">{title}</h2>
++            {note && <p className="mt-1.5 max-w-xl text-sm text-slate-400">{note}</p>}
++          </div>
++          <button ref={closeRef} type="button" onClick={onClose} className="btn btn-ghost btn-sm shrink-0" aria-label={closeLabel}>
++            <X className="h-4 w-4" aria-hidden />
++            <span className="hidden sm:inline">{closeLabel}</span>
++          </button>
++        </div>
++
++        {tickets.length > 1 && (
++          <div className="no-print mb-4 flex flex-wrap gap-2" role="tablist" aria-label="Tickets found">
++            {tickets.map((x, n) => (
++              <button key={x.reference} type="button" role="tab" aria-selected={n === i} data-active={n === i} className="chip" onClick={() => setI(n)}>
++                Seat {x.seatLabel} &middot; {x.reference}
++              </button>
++            ))}
++          </div>
++        )}
++
++        <div className="ticket-reveal">
++          <TicketCard ticket={t} />
++        </div>
++
++        <TicketActions ticket={t} />
++      </div>
++    </div>,
++    document.body,
++  );
++}
+diff --git a/src/components/TicketFinder.tsx b/src/components/TicketFinder.tsx
+new file mode 100644
+index 0000000..8b4c90d
+--- /dev/null
++++ b/src/components/TicketFinder.tsx
+@@ -0,0 +1,205 @@
++"use client";
++
++import { AlertCircle, Loader2, Search, SearchX, ShieldCheck } from "lucide-react";
++import { useId, useRef, useState, type FormEvent } from "react";
++import type { TicketData } from "@/lib/types";
++import { phoneKey } from "@/lib/validation";
++import { TicketDialog } from "./TicketDialog";
++
++type Method = "code" | "phone" | "name";
++type Phase = "idle" | "loading" | "notfound" | "error";
++
++const TABS: { id: Method; label: string }[] = [
++  { id: "code", label: "Ticket ID / Code" },
++  { id: "phone", label: "Phone number" },
++  { id: "name", label: "Passenger name" },
++];
++
++const HINTS: Record<Method, string> = {
++  code: "Your ticket ID (KT26-XXXXXX) is printed on your ticket. The booking code is the one-time code you used to reserve your seat.",
++  phone: "For your privacy we also ask for the passenger name exactly as it was booked.",
++  name: "For your privacy we also ask for the phone number or the seat number of the same booking.",
++};
++
++/** The homepage "Find Your Ticket" panel: retrieves an EXISTING booking from the database; it never searches for trips. */
++export function TicketFinder() {
++  const uid = useId();
++  const [method, setMethod] = useState<Method>("code");
++  const [v, setV] = useState({ code: "", phone: "", name: "", verify: "" });
++  const [errors, setErrors] = useState<Record<string, string>>({});
++  const [phase, setPhase] = useState<Phase>("idle");
++  const [message, setMessage] = useState("");
++  const [tickets, setTickets] = useState<TicketData[] | null>(null);
++  const lock = useRef(false);
++
++  const set = (k: keyof typeof v) => (e: React.ChangeEvent<HTMLInputElement>) => {
++    setV((c) => ({ ...c, [k]: e.target.value }));
++    setErrors((c) => ({ ...c, [k]: "" }));
++  };
++
++  function validate(): Record<string, string> {
++    const e: Record<string, string> = {};
++    const name = v.name.replace(/\s+/g, " ").trim();
++    if (method === "code") {
++      if (!v.code.trim()) e.code = "Enter your ticket ID or booking code";
++    } else if (method === "phone") {
++      if (!phoneKey(v.phone.trim()) || !/^\+?[0-9][0-9\s-]{6,20}$/.test(v.phone.trim())) e.phone = "Enter a valid phone number";
++      if (name.length < 2) e.name = "Enter the passenger name as booked";
++    } else {
++      if (name.length < 2) e.name = "Enter the passenger name as booked";
++      if (!v.verify.trim()) e.verify = "Enter the phone number or seat number";
++    }
++    return e;
++  }
++
++  async function submit(ev: FormEvent) {
++    ev.preventDefault();
++    if (lock.current) return;
++    const errs = validate();
++    setErrors(errs);
++    if (Object.keys(errs).length) {
++      setPhase("idle");
++      setMessage("");
++      return;
++    }
++    lock.current = true;
++    setPhase("loading");
++    setMessage("");
++    const body =
++      method === "code"
++        ? { method, code: v.code }
++        : method === "phone"
++          ? { method, phone: v.phone, name: v.name }
++          : { method, name: v.name, verify: v.verify };
++    try {
++      const r = await fetch("/api/tickets/lookup", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), cache: "no-store" });
++      let j: { tickets?: TicketData[]; error?: string; code?: string; fields?: Record<string, string> } = {};
++      try {
++        j = await r.json();
++      } catch {
++        /* not JSON */
++      }
++      if (r.ok && j.tickets?.length) {
++        setTickets(j.tickets);
++        setPhase("idle");
++      } else if (r.status === 404) {
++        setPhase("notfound");
++      } else {
++        if (j.fields) setErrors(j.fields);
++        setMessage(j.error ?? "The search could not be completed. Please try again.");
++        setPhase("error");
++      }
++    } catch {
++      setMessage("Could not reach the server. Check your connection and try again.");
++      setPhase("error");
++    } finally {
++      lock.current = false;
++    }
++  }
++
++  const busy = phase === "loading";
++  const id = (k: string) => `${uid}-${k}`;
++  const field = (k: "code" | "phone" | "name" | "verify", label: string, props: React.InputHTMLAttributes<HTMLInputElement>) => (
++    <div>
++      <label className="label" htmlFor={id(k)}>
++        {label}
++      </label>
++      <input
++        id={id(k)}
++        className="field"
++        value={v[k]}
++        onChange={set(k)}
++        aria-invalid={!!errors[k]}
++        aria-describedby={errors[k] ? `${id(k)}-err` : undefined}
++        disabled={busy}
++        spellCheck={false}
++        {...props}
++      />
++      {errors[k] && (
++        <p id={`${id(k)}-err`} role="alert" className="mt-1.5 text-xs text-red-300">
++          {errors[k]}
++        </p>
++      )}
++    </div>
++  );
++
++  return (
++    <div className="pointer-events-auto mx-auto w-full max-w-xl">
++      <form onSubmit={submit} noValidate aria-label="Find your ticket" className="glass rounded-3xl p-5 text-left shadow-2xl shadow-black/40 sm:p-7">
++        <div role="tablist" aria-label="Search by" className="mb-5 grid grid-cols-3 gap-1 rounded-2xl border border-white/10 bg-black/20 p-1">
++          {TABS.map((t) => (
++            <button
++              key={t.id}
++              type="button"
++              role="tab"
++              id={id(`tab-${t.id}`)}
++              aria-selected={method === t.id}
++              disabled={busy}
++              onClick={() => {
++                setMethod(t.id);
++                setErrors({});
++                setPhase("idle");
++                setMessage("");
++              }}
++              className={`min-h-[42px] rounded-xl px-1.5 text-[12.5px] font-semibold leading-tight transition sm:text-sm ${method === t.id ? "bg-gold/15 text-gold-soft ring-1 ring-gold/50" : "text-slate-300 hover:bg-white/5"}`}
++            >
++              {t.label}
++            </button>
++          ))}
++        </div>
++
++        <div role="tabpanel" aria-labelledby={id(`tab-${method}`)} className="space-y-4">
++          {method === "code" &&
++            field("code", "Ticket ID or booking code", { placeholder: "KT26-XXXXXX or KUAKATA-XXXXXX", autoComplete: "off", autoCapitalize: "characters", maxLength: 40, className: "field font-mono uppercase tracking-widest" })}
++          {method === "phone" && (
++            <>
++              {field("phone", "Phone number", { placeholder: "01XXXXXXXXX", inputMode: "tel", autoComplete: "tel", maxLength: 24 })}
++              {field("name", "Passenger name (as booked)", { placeholder: "Full name", autoComplete: "name", maxLength: 80 })}
++            </>
++          )}
++          {method === "name" && (
++            <>
++              {field("name", "Passenger name", { placeholder: "Full name", autoComplete: "name", maxLength: 80 })}
++              {field("verify", "Phone number or seat number", { placeholder: "01XXXXXXXXX or A3", autoComplete: "off", maxLength: 24 })}
++            </>
++          )}
++        </div>
++
++        <p className="mt-4 flex items-start gap-2 text-xs leading-relaxed text-slate-400">
++          <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-gold" aria-hidden />
++          {HINTS[method]}
++        </p>
++
++        <div aria-live="polite">
++          {phase === "notfound" && (
++            <div role="alert" className="mt-4 flex items-start gap-2.5 rounded-xl border border-white/15 bg-white/5 px-3.5 py-3 text-sm text-slate-200">
++              <SearchX className="mt-0.5 h-4 w-4 shrink-0 text-gold" aria-hidden />
++              <span>
++                We could not find a booking that matches those details. Check the spelling, or try another way of searching. If you booked recently, make sure you use the details from your booking.
++              </span>
++            </div>
++          )}
++          {phase === "error" && message && (
++            <div role="alert" className="mt-4 flex items-start gap-2.5 rounded-xl border border-red-400/40 bg-red-500/10 px-3.5 py-3 text-sm text-red-200">
++              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden /> <span>{message}</span>
++            </div>
++          )}
++        </div>
++
++        <button type="submit" disabled={busy} className="btn btn-gold mt-5 w-full py-4 text-base">
++          {busy ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <Search className="h-4 w-4" aria-hidden />}
++          {busy ? "Searching" : "Find my ticket"}
++        </button>
++      </form>
++
++      {tickets && (
++        <TicketDialog
++          tickets={tickets}
++          title={tickets.length > 1 ? "Your tickets" : "Your ticket"}
++          note={tickets.length > 1 ? "More than one booking matches these details. Choose a ticket below." : "Download or print your ticket below."}
++          onClose={() => setTickets(null)}
++        />
++      )}
++    </div>
++  );
++}
+diff --git a/src/components/TicketIssuing.tsx b/src/components/TicketIssuing.tsx
+new file mode 100644
+index 0000000..1b4d998
+--- /dev/null
++++ b/src/components/TicketIssuing.tsx
+@@ -0,0 +1,26 @@
++"use client";
++
++import { Loader2 } from "lucide-react";
++import { createPortal } from "react-dom";
++
++/** Shown for about one second after the booking has been saved, just before the ticket appears. */
++export function TicketIssuing({ seatLabel }: { seatLabel: string }) {
++  if (typeof document === "undefined") return null;
++  return createPortal(
++    <div role="status" aria-live="polite" className="fixed inset-0 z-[60] grid place-items-center bg-[#050912]/90 px-6 backdrop-blur-md">
++      <div className="sheet-in w-full max-w-xs text-center">
++        <div className="relative mx-auto grid h-20 w-20 place-items-center">
++          <span className="absolute inset-0 rounded-full border border-gold/20" aria-hidden />
++          <Loader2 className="h-20 w-20 animate-spin text-gold [animation-duration:0.9s]" strokeWidth={1} aria-hidden />
++          <span className="absolute font-display text-xl font-bold text-gold-soft">{seatLabel}</span>
++        </div>
++        <p className="mt-6 font-display text-2xl text-white">Issuing your ticket</p>
++        <p className="mt-1.5 text-sm text-slate-400">Seat {seatLabel} is booked. Preparing your boarding pass.</p>
++        <div className="mx-auto mt-6 h-[3px] w-48 overflow-hidden rounded-full bg-white/10" aria-hidden>
++          <div className="issue-bar h-full w-full rounded-full bg-gradient-to-r from-gold-soft to-gold" />
++        </div>
++      </div>
++    </div>,
++    document.body,
++  );
++}
+\ No newline at end of file
+diff --git a/src/components/TicketSearch.tsx b/src/components/TicketSearch.tsx
+deleted file mode 100644
+index ca9cc3b..0000000
+--- a/src/components/TicketSearch.tsx
++++ /dev/null
+@@ -1,347 +0,0 @@
+-"use client";
+-
+-import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+-import { AlertCircle, ArrowLeftRight, ArrowRight, Bus, CalendarDays, CircleCheck, Loader2, MapPin, Search, SearchX } from "lucide-react";
+-import { Link } from "@/lib/nav";
+-import type { TripOptions, TripResult, TripSearchResponse } from "@/lib/types";
+-
+-type Fields = { from: string; to: string; date: string };
+-type FieldErrors = Partial<Record<keyof Fields, string>>;
+-type Phase = "idle" | "loading" | "done" | "error";
+-
+-const fmtDate = (iso: string) =>
+-  new Date(`${iso}T00:00:00Z`).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+-
+-/** Client-side mirror of the server rules, so obvious mistakes are shown instantly (the server validates again). */
+-function validate(f: Fields, today: string | null): FieldErrors {
+-  const e: FieldErrors = {};
+-  if (!f.from) e.from = "Select a departure point";
+-  if (!f.to) e.to = "Select a destination";
+-  else if (f.to === f.from) e.to = "Departure and destination must be different";
+-  if (!f.date) e.date = "Select a travel date";
+-  else if (today && f.date < today) e.date = "Travel date cannot be in the past";
+-  return e;
+-}
+-
+-export function TicketSearch({ onWarm }: { onWarm?: () => void }) {
+-  const uid = useId();
+-  const [options, setOptions] = useState<TripOptions | null>(null);
+-  const [optionsError, setOptionsError] = useState(false);
+-  const [f, setF] = useState<Fields>({ from: "", to: "", date: "" });
+-  const [errors, setErrors] = useState<FieldErrors>({});
+-  const [phase, setPhase] = useState<Phase>("idle");
+-  const [result, setResult] = useState<TripSearchResponse | null>(null);
+-  const [searched, setSearched] = useState<Fields | null>(null);
+-  const [message, setMessage] = useState("");
+-  const resultRef = useRef<HTMLDivElement>(null);
+-  const seq = useRef(0);
+-
+-  useEffect(() => {
+-    let alive = true;
+-    fetch("/api/trips/options", { cache: "no-store" })
+-      .then((r) => (r.ok ? (r.json() as Promise<TripOptions>) : Promise.reject(new Error("bad"))))
+-      .then((o) => {
+-        if (!alive) return;
+-        setOptions(o);
+-        // sensible defaults taken from the data: the coach starts at the first stop and ends at the last one
+-        setF((c) => ({
+-          from: c.from || o.stops[0]?.id || "",
+-          to: c.to || o.stops[o.stops.length - 1]?.id || "",
+-          date: c.date || (o.scheduledDate && o.scheduledDate >= o.today ? o.scheduledDate : o.today),
+-        }));
+-      })
+-      .catch(() => alive && setOptionsError(true));
+-    return () => {
+-      alive = false;
+-    };
+-  }, []);
+-
+-  const set = <K extends keyof Fields>(k: K, v: string) => {
+-    setF((c) => ({ ...c, [k]: v }));
+-    setErrors((c) => ({ ...c, [k]: undefined, ...(k === "from" ? { to: undefined } : {}) }));
+-  };
+-
+-  const swap = () => {
+-    setF((c) => ({ ...c, from: c.to, to: c.from }));
+-    setErrors({});
+-  };
+-
+-  async function submit(e: FormEvent) {
+-    e.preventDefault();
+-    const errs = validate(f, options?.today ?? null);
+-    setErrors(errs);
+-    if (Object.keys(errs).length) {
+-      setPhase("idle");
+-      setResult(null);
+-      setMessage("Please correct the highlighted fields.");
+-      return;
+-    }
+-    const mine = ++seq.current;
+-    setPhase("loading");
+-    setMessage("");
+-    setResult(null);
+-    try {
+-      const qs = new URLSearchParams({ from: f.from, to: f.to, date: f.date });
+-      const r = await fetch(`/api/trips/search?${qs}`, { cache: "no-store" });
+-      const body = (await r.json()) as TripSearchResponse & { error?: string; fields?: FieldErrors };
+-      if (mine !== seq.current) return;
+-      if (!r.ok) {
+-        if (body.fields) setErrors(body.fields);
+-        setMessage(body.error ?? "The search could not be completed.");
+-        setPhase("error");
+-        return;
+-      }
+-      setResult(body);
+-      setSearched({ ...f });
+-      setPhase("done");
+-      requestAnimationFrame(() => resultRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" }));
+-    } catch {
+-      if (mine !== seq.current) return;
+-      setMessage("Could not reach the server. Check your connection and try again.");
+-      setPhase("error");
+-    }
+-  }
+-
+-  const stops = options?.stops ?? [];
+-  const nameOf = (id: string) => stops.find((s) => s.id === id)?.name ?? id;
+-  const busy = phase === "loading";
+-  const ready = !!options;
+-
+-  const err = (k: keyof Fields) => (errors[k] ? `${uid}-${k}-err` : undefined);
+-
+-  return (
+-    <div className="pointer-events-auto w-full">
+-      <form onSubmit={submit} noValidate aria-label="Search for tickets" className="glass rounded-3xl p-4 text-left shadow-2xl shadow-black/40 sm:p-5">
+-        <div className="grid gap-4 md:grid-cols-[1fr_auto_1fr_1fr_auto] md:items-start">
+-          <div>
+-            <label className="label" htmlFor={`${uid}-from`}>
+-              From
+-            </label>
+-            <div className="relative">
+-              <MapPin className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-gold" aria-hidden />
+-              <select
+-                id={`${uid}-from`}
+-                className="field !pl-10"
+-                value={f.from}
+-                onChange={(e) => set("from", e.target.value)}
+-                disabled={!ready}
+-                aria-invalid={!!errors.from}
+-                aria-describedby={err("from")}
+-              >
+-                <option value="">{ready ? "Select departure point" : "Loading stops"}</option>
+-                {stops.map((s) => (
+-                  <option key={s.id} value={s.id}>
+-                    {s.name}
+-                  </option>
+-                ))}
+-              </select>
+-            </div>
+-            {errors.from && (
+-              <p id={err("from")} role="alert" className="mt-1.5 text-xs text-red-300">
+-                {errors.from}
+-              </p>
+-            )}
+-          </div>
+-
+-          <div className="hidden md:block">
+-            <span className="label invisible" aria-hidden>
+-              Swap
+-            </span>
+-            <button type="button" onClick={swap} disabled={!ready} className="grid h-[46px] w-[46px] place-items-center rounded-full border border-white/10 bg-white/5 text-slate-200 transition hover:bg-white/10 disabled:opacity-50" aria-label="Swap departure point and destination">
+-              <ArrowLeftRight className="h-4 w-4" aria-hidden />
+-            </button>
+-          </div>
+-
+-          <div>
+-            <label className="label" htmlFor={`${uid}-to`}>
+-              To
+-            </label>
+-            <div className="relative">
+-              <MapPin className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-seat-selected" aria-hidden />
+-              <select
+-                id={`${uid}-to`}
+-                className="field !pl-10"
+-                value={f.to}
+-                onChange={(e) => set("to", e.target.value)}
+-                disabled={!ready}
+-                aria-invalid={!!errors.to}
+-                aria-describedby={err("to")}
+-              >
+-                <option value="">{ready ? "Select destination" : "Loading stops"}</option>
+-                {stops.map((s) => (
+-                  <option key={s.id} value={s.id}>
+-                    {s.name}
+-                  </option>
+-                ))}
+-              </select>
+-            </div>
+-            {errors.to && (
+-              <p id={err("to")} role="alert" className="mt-1.5 text-xs text-red-300">
+-                {errors.to}
+-              </p>
+-            )}
+-          </div>
+-
+-          <div>
+-            <label className="label" htmlFor={`${uid}-date`}>
+-              Travel date
+-            </label>
+-            <div className="relative">
+-              <CalendarDays className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-300" aria-hidden />
+-              <input
+-                id={`${uid}-date`}
+-                type="date"
+-                className="field !h-[46px] !pl-10"
+-                value={f.date}
+-                min={options?.today}
+-                onChange={(e) => set("date", e.target.value)}
+-                disabled={!ready}
+-                aria-invalid={!!errors.date}
+-                aria-describedby={err("date")}
+-              />
+-            </div>
+-            {errors.date && (
+-              <p id={err("date")} role="alert" className="mt-1.5 text-xs text-red-300">
+-                {errors.date}
+-              </p>
+-            )}
+-          </div>
+-
+-          <div>
+-            <div className="hidden md:block" aria-hidden>
+-              <span className="label invisible">Search</span>
+-            </div>
+-            <button type="submit" disabled={!ready || busy} className="btn btn-gold h-[46px] w-full px-6 md:w-auto">
+-              {busy ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <Search className="h-4 w-4" aria-hidden />}
+-              <span>{busy ? "Searching" : "Search tickets"}</span>
+-            </button>
+-          </div>
+-        </div>
+-
+-        {optionsError && (
+-          <p role="alert" className="mt-4 flex items-start gap-2 rounded-xl border border-red-400/30 bg-red-500/10 p-3 text-sm text-red-200">
+-            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
+-            <span>
+-              The route list could not be loaded.{" "}
+-              <button type="button" className="underline" onClick={() => window.location.reload()}>
+-                Reload the page
+-              </button>
+-              .
+-            </span>
+-          </p>
+-        )}
+-        {message && phase !== "done" && !optionsError && (
+-          <p role="alert" className="mt-4 flex items-start gap-2 rounded-xl border border-red-400/30 bg-red-500/10 p-3 text-sm text-red-200">
+-            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
+-            <span>{message}</span>
+-          </p>
+-        )}
+-      </form>
+-
+-      <div ref={resultRef} aria-live="polite" className="mt-4 text-left">
+-        {phase === "done" && result && searched && (
+-          <>
+-            {result.trips.length > 0 ? (
+-              <div className="space-y-3">
+-                <p className="px-1 text-sm text-slate-300">
+-                  {result.trips.length === 1 ? "1 trip" : `${result.trips.length} trips`} found for {nameOf(searched.from)} to {nameOf(searched.to)} on {fmtDate(searched.date)}
+-                </p>
+-                {result.trips.map((t) => (
+-                  <TripCard key={t.id} trip={t} onWarm={onWarm} />
+-                ))}
+-              </div>
+-            ) : (
+-              <div className="glass flex items-start gap-3 rounded-2xl p-4 sm:p-5">
+-                <SearchX className="mt-0.5 h-5 w-5 shrink-0 text-gold" aria-hidden />
+-                <div className="text-sm leading-relaxed text-slate-300">
+-                  <p className="font-semibold text-white">No trips available</p>
+-                  <p className="mt-1">{result.message ?? "No trips match this search."}</p>
+-                  {result.reason === "other-date" && result.scheduledDate && (
+-                    <button
+-                      type="button"
+-                      className="btn btn-ghost btn-sm mt-3"
+-                      onClick={() => {
+-                        setF((c) => ({ ...c, date: result.scheduledDate! }));
+-                        setPhase("idle");
+-                        setResult(null);
+-                      }}
+-                    >
+-                      <CalendarDays className="h-4 w-4" aria-hidden />
+-                      Use {fmtDate(result.scheduledDate)}
+-                    </button>
+-                  )}
+-                  {result.reason === "wrong-direction" && (
+-                    <button type="button" className="btn btn-ghost btn-sm mt-3" onClick={swap}>
+-                      <ArrowLeftRight className="h-4 w-4" aria-hidden />
+-                      Swap departure point and destination
+-                    </button>
+-                  )}
+-                </div>
+-              </div>
+-            )}
+-          </>
+-        )}
+-      </div>
+-    </div>
+-  );
+-}
+-
+-function TripCard({ trip: t, onWarm }: { trip: TripResult; onWarm?: () => void }) {
+-  const via = t.stopsBetween.slice(1, -1);
+-  return (
+-    <article className="glass rounded-2xl p-4 sm:p-5">
+-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+-        <div className="min-w-0">
+-          <div className="flex items-center gap-2 text-sm text-slate-300">
+-            <Bus className="h-4 w-4 shrink-0 text-gold" aria-hidden />
+-            <span className="truncate font-semibold text-white">{t.busName}</span>
+-            <span className="text-slate-500">/</span>
+-            <span className="truncate">{t.busType}</span>
+-          </div>
+-          <p className="mt-2 flex flex-wrap items-center gap-x-2 font-display text-xl text-white">
+-            {t.from.name}
+-            <ArrowRight className="h-4 w-4 text-gold" aria-hidden />
+-            {t.to.name}
+-          </p>
+-          <dl className="mt-2 grid grid-cols-1 gap-x-6 gap-y-1 text-sm text-slate-300 sm:grid-cols-2">
+-            <div className="flex gap-2">
+-              <dt className="text-slate-500">Date</dt>
+-              <dd>{t.dateStatus === "scheduled" ? fmtDate(t.date) : `${fmtDate(t.date)} (date to be confirmed)`}</dd>
+-            </div>
+-            <div className="flex gap-2">
+-              <dt className="text-slate-500">Departure</dt>
+-              <dd>{t.departure}</dd>
+-            </div>
+-            <div className="flex gap-2">
+-              <dt className="text-slate-500">Bus number</dt>
+-              <dd>{t.busNumber}</dd>
+-            </div>
+-            {via.length > 0 && (
+-              <div className="flex gap-2">
+-                <dt className="text-slate-500">Via</dt>
+-                <dd>{via.map((s) => s.name).join(", ")}</dd>
+-              </div>
+-            )}
+-          </dl>
+-        </div>
+-        <div className="flex shrink-0 flex-col gap-3 sm:items-end">
+-          <p className={`inline-flex items-center gap-2 text-sm font-semibold ${t.soldOut ? "text-red-300" : "text-emerald-300"}`}>
+-            <CircleCheck className="h-4 w-4" aria-hidden />
+-            {t.soldOut ? "Fully booked" : `${t.availableSeats} of ${t.totalSeats} seats available`}
+-          </p>
+-          {t.soldOut ? (
+-            <span className="btn btn-ghost cursor-not-allowed opacity-50" aria-disabled>
+-              No seats left
+-            </span>
+-          ) : (
+-            <Link href="/book" className="btn btn-gold" onPointerEnter={onWarm} onTouchStart={onWarm} onFocus={onWarm}>
+-              Select seats
+-              <ArrowRight className="h-4 w-4" aria-hidden />
+-            </Link>
+-          )}
+-        </div>
+-      </div>
+-      {t.dateStatus === "to-be-announced" && <p className="mt-3 border-t border-white/10 pt-3 text-xs text-slate-400">The organiser has not announced the travel date yet. Seats can already be reserved and apply to the whole tour.</p>}
+-    </article>
+-  );
+-}
+diff --git a/src/components/TicketView.tsx b/src/components/TicketView.tsx
+index 4768769..1a2644a 100644
+--- a/src/components/TicketView.tsx
++++ b/src/components/TicketView.tsx
+@@ -1,140 +1,13 @@
+ "use client";
+ 
+-import { Check, Download, Printer } from "lucide-react";
+-
+-import { Link } from "@/lib/nav";
++import { Check } from "lucide-react";
+ import { useEffect, useState } from "react";
++import { Link } from "@/lib/nav";
+ import type { TicketData } from "@/lib/types";
++import { TicketActions } from "./TicketActions";
++import { TicketCard } from "./TicketCard";
+ 
+-function bars(ref: string): { x: number; w: number }[] {
+-  let seed = 0;
+-  for (const ch of ref) seed = (seed * 31 + ch.charCodeAt(0)) >>> 0;
+-  const out: { x: number; w: number }[] = [];
+-  let x = 0;
+-  for (let i = 0; i < 46; i++) {
+-    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+-    const w = 1 + (seed % 3);
+-    out.push({ x, w });
+-    x += w + 1 + ((seed >>> 8) % 2);
+-  }
+-  return out;
+-}
+-
+-function fmt(d: string) {
+-  try {
+-    return new Date(d).toLocaleString("en-GB", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
+-  } catch {
+-    return d;
+-  }
+-}
+-
+-function drawTicket(canvas: HTMLCanvasElement, t: TicketData) {
+-  const W = 1400;
+-  const H = 600;
+-  canvas.width = W;
+-  canvas.height = H;
+-  const g = canvas.getContext("2d")!;
+-  const serif = "Georgia, 'Times New Roman', serif";
+-  const sans = "system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif";
+-
+-  g.fillStyle = "#fbf7ec";
+-  g.beginPath();
+-  g.roundRect(0, 0, W, H, 36);
+-  g.fill();
+-  // header band
+-  g.save();
+-  g.beginPath();
+-  g.roundRect(0, 0, W, H, 36);
+-  g.clip();
+-  const grad = g.createLinearGradient(0, 0, W, 0);
+-  grad.addColorStop(0, "#0a1630");
+-  grad.addColorStop(1, "#12315a");
+-  g.fillStyle = grad;
+-  g.fillRect(0, 0, W, 138);
+-  g.fillStyle = "#e3b95a";
+-  g.fillRect(0, 138, W, 5);
+-  // stub
+-  g.fillStyle = "#f2ead3";
+-  g.fillRect(1030, 143, W - 1030, H);
+-  g.restore();
+-
+-  g.fillStyle = "#e3b95a";
+-  g.font = `600 26px ${sans}`;
+-  g.fillText("BOARDING PASS", 56, 52);
+-  g.fillStyle = "#ffffff";
+-  g.font = `700 52px ${serif}`;
+-  g.fillText("KUAKATA TOUR 2026", 56, 108);
+-  g.textAlign = "right";
+-  g.fillStyle = "#cdd7ea";
+-  g.font = `600 24px ${sans}`;
+-  g.fillText("ACCOUNTING DEPARTMENT", W - 56, 108);
+-  g.textAlign = "left";
+-
+-  const label = (txt: string, x: number, y: number) => {
+-    g.fillStyle = "#8a7d58";
+-    g.font = `700 18px ${sans}`;
+-    g.fillText(txt.toUpperCase(), x, y);
+-  };
+-  const value = (txt: string, x: number, y: number, size = 34, color = "#0a1630", maxW = 440) => {
+-    g.fillStyle = color;
+-    g.font = `700 ${size}px ${serif}`;
+-    let s = txt;
+-    while (g.measureText(s).width > maxW && s.length > 3) s = s.slice(0, -2);
+-    g.fillText(s === txt ? s : s + "…", x, y);
+-  };
+-
+-  label("Passenger", 56, 205);
+-  value(t.passengerName, 56, 252, 44, "#0a1630", 600);
+-  label("Gender", 56, 318);
+-  value(t.gender === "female" ? "Female" : "Male", 56, 360);
+-  label("Seat", 330, 318);
+-  value(t.seatLabel, 330, 360, 34, "#0a1630", 260);
+-  label("Bus", 56, 438);
+-  value(`${t.busName} · ${t.busType}`, 56, 480, 28, "#0a1630", 600);
+-  label("Bus number", 700, 438);
+-  value(t.busNumber, 700, 480, 28, "#0a1630", 300);
+-  label("Departure", 56, 538);
+-  value(t.departure, 56, 574, 24, "#0a1630", 900);
+-  label("Destination", 640, 205);
+-  value("Kuakata, Patuakhali", 640, 252, 34, "#0a1630", 360);
+-
+-  // perforation
+-  g.strokeStyle = "#cdbf94";
+-  g.lineWidth = 3;
+-  g.setLineDash([10, 10]);
+-  g.beginPath();
+-  g.moveTo(1030, 160);
+-  g.lineTo(1030, H - 20);
+-  g.stroke();
+-  g.setLineDash([]);
+-
+-  // stub
+-  g.textAlign = "center";
+-  label("Seat", 1215, 205);
+-  g.textAlign = "center";
+-  g.fillStyle = "#0a1630";
+-  g.font = `700 150px ${serif}`;
+-  g.fillText(t.seatLabel, 1215, 340);
+-  g.font = `600 20px ${sans}`;
+-  g.fillStyle = "#6b5f3f";
+-  g.fillText(t.status, 1215, 385);
+-  g.fillStyle = t.status === "CONFIRMED" ? "#1f9d78" : "#d64545";
+-  g.beginPath();
+-  g.roundRect(1135, 400, 160, 42, 21);
+-  g.fill();
+-  g.fillStyle = "#fff";
+-  g.font = `800 18px ${sans}`;
+-  g.fillText(t.status === "CONFIRMED" ? "CONFIRMED" : "CANCELLED", 1215, 428);
+-  g.fillStyle = "#0a1630";
+-  const b = bars(t.reference);
+-  const bw = b[b.length - 1].x + b[b.length - 1].w;
+-  const sc = 220 / bw;
+-  b.forEach((bar) => g.fillRect(1105 + bar.x * sc, 462, Math.max(1.5, bar.w * sc), 56));
+-  g.font = `700 22px 'Courier New', monospace`;
+-  g.fillText(t.reference, 1215, 552);
+-  g.textAlign = "left";
+-}
+-
++/** Stand-alone ticket page (#/ticket/KT26-XXXXXX): loads the ticket of that ticket ID from the database. */
+ export function TicketView({ reference }: { reference: string }) {
+   const [t, setT] = useState<TicketData | null>(null);
+   const [err, setErr] = useState<string | null>(null);
+@@ -143,9 +16,14 @@ export function TicketView({ reference }: { reference: string }) {
+     let alive = true;
+     fetch(`/api/bookings/${encodeURIComponent(reference)}`, { cache: "no-store" })
+       .then(async (r) => {
+-        const j = await r.json();
++        let j: { ticket?: TicketData; error?: string } = {};
++        try {
++          j = await r.json();
++        } catch {
++          /* not JSON */
++        }
+         if (!alive) return;
+-        if (r.ok) setT(j.ticket);
++        if (r.ok && j.ticket) setT(j.ticket);
+         else setErr(j.error ?? "Ticket not found.");
+       })
+       .catch(() => alive && setErr("Could not load the ticket. Check your connection."));
+@@ -154,112 +32,38 @@ export function TicketView({ reference }: { reference: string }) {
+     };
+   }, [reference]);
+ 
+-  const download = () => {
+-    if (!t) return;
+-    const c = document.createElement("canvas");
+-    drawTicket(c, t);
+-    const a = document.createElement("a");
+-    a.href = c.toDataURL("image/png");
+-    a.download = `KuakataTour2026-${t.reference}.png`;
+-    a.click();
+-  };
+-
+   if (err)
+     return (
+       <div className="mx-auto max-w-md rounded-3xl border border-white/10 bg-white/5 p-8 text-center">
+         <p className="font-display text-2xl text-white">Ticket not found</p>
+         <p className="mt-2 text-sm text-slate-400">{err}</p>
+         <Link href="/" className="btn btn-gold mt-6">
+-          Back to home
++          Find your ticket
+         </Link>
+       </div>
+     );
+   if (!t) return <p className="pulse-soft text-center text-sm text-slate-400">Loading your ticket…</p>;
+ 
+   const ok = t.status === "CONFIRMED";
+-  const b = bars(t.reference);
+-  const bw = b[b.length - 1].x + b[b.length - 1].w;
+-
+   return (
+     <div className="mx-auto w-full max-w-4xl">
+       {ok && (
+         <div className="no-print rise mb-8 text-center">
+-          <div className="mx-auto mb-4 grid h-14 w-14 place-items-center rounded-full bg-emerald/20 text-[#5fd99a]"><Check className="h-7 w-7" aria-hidden /></div>
++          <div className="mx-auto mb-4 grid h-14 w-14 place-items-center rounded-full bg-emerald/20 text-[#5fd99a]">
++            <Check className="h-7 w-7" aria-hidden />
++          </div>
+           <h1 className="font-display text-3xl text-white sm:text-4xl">Seat {t.seatLabel} is yours, {t.passengerName.split(" ")[0]}.</h1>
+-          <p className="mt-2 text-sm text-slate-400">Your booking is confirmed. Save or print your ticket and keep the reference handy.</p>
++          <p className="mt-2 text-sm text-slate-400">Your booking is confirmed. Download or print your ticket and keep the ticket ID handy.</p>
+         </div>
+       )}
+-
+-      <div className="print-area rise overflow-hidden rounded-[28px] bg-[#fbf7ec] text-[#0a1630] shadow-[0_30px_80px_-20px_rgba(0,0,0,0.7)]">
+-        <div className="flex items-end justify-between gap-4 bg-gradient-to-r from-[#0a1630] to-[#12315a] px-6 pb-5 pt-6 sm:px-10">
+-          <div>
+-            <p className="text-[11px] font-bold uppercase tracking-[0.3em] text-gold">Boarding pass</p>
+-            <p className="mt-1 font-display text-2xl font-bold tracking-wide text-white sm:text-4xl">KUAKATA TOUR 2026</p>
+-          </div>
+-          <p className="text-right text-[10px] font-bold uppercase tracking-[0.2em] text-slate-300 sm:text-sm">Accounting
+-            <br className="sm:hidden" /> Department</p>
+-        </div>
+-        <div className="h-1.5 bg-gold" />
+-
+-        <div className="grid sm:grid-cols-[1fr_260px]">
+-          <div className="grid grid-cols-2 gap-x-6 gap-y-5 p-6 sm:grid-cols-3 sm:p-10">
+-            <Field className="col-span-2 sm:col-span-3" label="Passenger" big>
+-              {t.passengerName}
+-            </Field>
+-            <Field label="Seat">{t.seatLabel}</Field>
+-            <Field label="Gender">{t.gender === "female" ? "Female" : "Male"}</Field>
+-            <Field label="Destination">Kuakata, Patuakhali</Field>
+-            <Field className="col-span-2" label="Bus">
+-              {t.busName} · {t.busType}
+-            </Field>
+-            <Field label="Bus number">{t.busNumber}</Field>
+-            <Field className="col-span-2 sm:col-span-3" label="Departure">
+-              {t.departure}
+-            </Field>
+-            <Field className="col-span-2 sm:col-span-3" label="Seat location" small>
+-              {t.seatDescription || "—"}
+-            </Field>
+-            <p className="col-span-2 text-[11px] text-[#8a7d58] sm:col-span-3">Booked on {fmt(t.bookedAt)}</p>
+-          </div>
+-
+-          <div className="relative border-t-2 border-dashed border-[#cdbf94] bg-[#f2ead3] p-6 text-center sm:border-l-2 sm:border-t-0">
+-            <span className="absolute -top-3 left-1/2 hidden h-6 w-6 -translate-x-1/2 rounded-full bg-ink sm:block" style={{ left: 0, top: -12, transform: "translateX(-50%)" }} />
+-            <p className="text-[11px] font-bold uppercase tracking-[0.25em] text-[#8a7d58]">Seat</p>
+-            <p className="font-display text-7xl font-bold leading-none sm:text-8xl">{t.seatLabel}</p>
+-            <span className={`mt-4 inline-block rounded-full px-4 py-1.5 text-xs font-extrabold tracking-wider text-white ${ok ? "bg-emerald" : "bg-seat-booked"}`}>
+-              {ok && <Check className="mr-1 inline h-3.5 w-3.5 -translate-y-px" aria-hidden />}{ok ? "CONFIRMED" : "CANCELLED"}
+-            </span>
+-            <svg viewBox={`0 0 ${bw} 40`} preserveAspectRatio="none" className="mx-auto mt-5 h-14 w-full max-w-[220px]" aria-hidden>
+-              {b.map((bar, i) => (
+-                <rect key={i} x={bar.x} y={0} width={bar.w} height={40} fill="#0a1630" />
+-              ))}
+-            </svg>
+-            <p className="mt-2 font-mono text-lg font-bold tracking-widest">{t.reference}</p>
+-            <p className="text-[10px] uppercase tracking-[0.2em] text-[#8a7d58]">Booking reference</p>
+-          </div>
+-        </div>
++      <div className="ticket-reveal">
++        <TicketCard ticket={t} />
+       </div>
+-
+-      <div className="no-print mt-8 flex flex-wrap justify-center gap-3">
+-        <button onClick={download} className="btn btn-gold">
+-          <Download className="h-4 w-4" aria-hidden /> Download ticket (PNG)
+-        </button>
+-        <button onClick={() => window.print()} className="btn btn-ghost">
+-          <Printer className="h-4 w-4" aria-hidden /> Print / Save as PDF
+-        </button>
++      <TicketActions ticket={t}>
+         <Link href="/" className="btn btn-ghost">
+           Home
+         </Link>
+-      </div>
+-    </div>
+-  );
+-}
+-
+-function Field({ label, children, className = "", big, small }: { label: string; children: React.ReactNode; className?: string; big?: boolean; small?: boolean }) {
+-  return (
+-    <div className={className}>
+-      <p className="text-[10px] font-bold uppercase tracking-[0.22em] text-[#8a7d58]">{label}</p>
+-      <p className={`mt-1 font-display font-bold leading-tight ${big ? "text-2xl sm:text-4xl" : small ? "text-sm font-medium" : "text-lg sm:text-xl"}`}>{children}</p>
++      </TicketActions>
+     </div>
+   );
+ }
+diff --git a/src/components/three/world/traffic.ts b/src/components/three/world/traffic.ts
+index 7eb790a..4384565 100644
+--- a/src/components/three/world/traffic.ts
++++ b/src/components/three/world/traffic.ts
+@@ -59,6 +59,8 @@ export interface Veh {
+   wy: number;
+   wz: number;
+   bornFast: boolean;
++  /** seconds this vehicle has been held up by a slower leader; the longer it waits, the smaller the gap it accepts when pulling out */
++  wait?: number;
+ }
+ 
+ interface KindSet {
+@@ -214,6 +216,25 @@ export class TrafficSystem {
+ 
+   /** Initial population: vehicles spread over the visible stretch so the road is never empty at the start. */
+   private populate(offset: number) {
++    this.populateRaw(offset);
++    this.settle();
++  }
++
++  /** Initial speeds are matched to the vehicle in front (same rule as for newly spawned vehicles) so nobody starts on a collision course. */
++  private settle() {
++    for (let lane = 0; lane < 4; lane++) {
++      const dir = LANE_DIR[lane];
++      const row = this.S.veh.filter((q) => q.lane === lane).sort((a, b) => (b.s - a.s) * dir);
++      for (let i = 1; i < row.length; i++) {
++        const lead = row[i - 1];
++        const f = row[i];
++        const gap = (lead.s - f.s) * dir - (lead.len + f.len) / 2;
++        f.v = Math.min(f.v, Math.max(0, lead.v + (gap - 3) / 1.6));
++      }
++    }
++  }
++
++  private populateRaw(offset: number) {
+     for (let lane = 0; lane < 4; lane++) {
+       let s = offset - 120 + this.rnd() * 30;
+       while (s < offset + 440) {
+@@ -272,13 +293,19 @@ export class TrafficSystem {
+   }
+ 
+   /** Is there room for `self` (speed v) in lane L? */
+-  private laneFree(self: Veh, L: number, bus: Veh, isBus: boolean, fwd = 8, back = 10): boolean {
++  private laneFree(self: Veh, L: number, bus: Veh, isBus: boolean, fwd = 8, back = 10, patience = 0): boolean {
+     const dir = self.dir;
++    // Patience (0..1): a driver stuck behind a slow vehicle for a while accepts a tighter - but still safe - gap, and drivers in the
++    // target lane make room. Without it a dense passing lane never offers a big enough gap and whole platoons crawl behind one slow vehicle.
++    fwd *= 1 - 0.4 * patience;
++    back *= 1 - 0.4 * patience;
++    const kF = 1.7 * (1 - 0.3 * patience);
++    const kB = 2.1 * (1 - 0.3 * patience);
+     const test = (w: Veh) => {
+       const d = (w.s - self.s) * dir;
+       const g = Math.abs(d) - (w.len + self.len) / 2;
+-      if (d >= 0) return g > fwd + Math.max(0, self.v - w.v) * 2.0;
+-      return g > back + Math.max(0, w.v - self.v) * 2.6;
++      if (d >= 0) return g > fwd + Math.max(0, self.v - w.v) * kF;
++      return g > back + Math.max(0, w.v - self.v) * kB;
+     };
+     for (const w of this.S.veh) if (w !== self && this.occ(w, L) && test(w)) continue; else if (w !== self && this.occ(w, L)) return false;
+     if (!isBus && dir === 1 && this.busOcc(L) && !test(bus)) return false;
+@@ -291,14 +318,14 @@ export class TrafficSystem {
+    */
+   private zoneFactor(s: number, id: number, jamBias: number) {
+     const z = trafficAt(s);
+-    let f = 1 - 0.5 * z.jam * jamBias;
++    let f = 1 - 0.42 * z.jam * jamBias;
+     if (z.jam > 0.6) {
+-      // stop-and-go waves that travel backwards through the queue
++      // gentle stop-and-go waves that travel backwards through the queue (never a full stop: the trough keeps ~65 % of the zone speed)
+       const wave = Math.sin(2 * Math.PI * (s / 140 - this.S.time / 22) + (id % 5) * 0.15);
+-      const m = 0.5 + 0.5 * sstep(-0.35, 0.45, wave);
++      const m = 0.65 + 0.35 * sstep(-0.35, 0.45, wave);
+       f *= lerp(1, m, clamp((z.jam - 0.6) / 0.4, 0, 1));
+     }
+-    return Math.max(0.15, f);
++    return Math.max(0.3, f);
+   }
+ 
+   /** `amax` = free-road acceleration, `aBrake` = the "comfortable" braking authority used by the interaction term. */
+@@ -308,7 +335,7 @@ export class TrafficSystem {
+     if (lead) {
+       const s0 = 2.2 + jam * 0.6;
+       const dv = v - lead.v;
+-      const sStar = s0 + Math.max(0, v * 1.35 + (v * dv) / (2 * Math.sqrt(aBrake * b)));
++      const sStar = s0 + Math.max(0, v * 1.25 + (v * dv) / (2 * Math.sqrt(aBrake * b)));
+       a -= aBrake * Math.pow(sStar / Math.max(0.3, gap), 2);
+     }
+     return clamp(a, -9, amax);
+@@ -397,10 +424,17 @@ export class TrafficSystem {
+     } else {
+       this.S.yaw *= 0.9;
+     }
+-    if (m.playing && this.S.latT >= 1 && this.S.busCd <= 0 && m.v > 6) {
++    if (m.playing && this.S.latT >= 1 && this.S.busCd <= 0 && m.v > 3) {
+       if (this.S.latTarget === 0) {
+         const ld = this.leader(bus, 0, bus, true);
+-        if (ld.w && ld.gap < 75 && ld.w.v < free * 0.88 && bz.jam < 0.5 && ld.w.v > 1.5 && this.laneFree(bus, 1, bus, true, 14, 14)) {
++        // Overtake whenever a slower vehicle holds the bus up, in congestion as well - but only when it actually pays off:
++        // the passing lane must be free of vehicles that would box the bus in, and must not be queued behind a vehicle as slow as the leader.
++        const adj = this.leader(bus, 1, bus, true);
++        const held = !!ld.w && ld.gap < 75 && ld.w.v < free * 0.88;
++        bus.wait = held ? (bus.wait ?? 0) + 0.6 : 0; // evaluated roughly every busCd (0.6 s) while held up
++        const pat = clamp(((bus.wait ?? 0) - 5) / 15, 0, 1);
++        const pays = !adj.w || adj.gap > 45 || adj.w.v > (ld.w ? ld.w.v : 0) + 3;
++        if (ld.w && ld.gap < 75 && ld.w.v < free * 0.88 && ld.w.v > 1.5 && pays && this.laneFree(bus, 1, bus, true, 12, 12, pat)) {
+           this.S.latFrom = this.S.lat;
+           this.S.latTarget = LANE_XS[1];
+           this.S.latT = 0;
+@@ -429,6 +463,9 @@ export class TrafficSystem {
+       const v0e = v.v0 * this.zoneFactor(v.s, v.id, jamBias);
+       const L = v.chg ? v.chg.to : v.lane;
+       const ld = this.leader(v, L, bus, false);
++      const held = !!ld.w && ld.w.v < v0e - 1.6 && ld.gap < 30 + v.v;
++      v.wait = held ? (v.wait ?? 0) + dt : Math.max(0, (v.wait ?? 0) - 2 * dt);
++      const pat = clamp(((v.wait ?? 0) - 5) / 15, 0, 1);
+       let aa = this.idm(v.v, v0e, v.amax, z.jam, ld.w, ld.gap);
+       if (v.chg) {
+         const ld2 = this.leader(v, v.chg.from, bus, false);
+@@ -462,11 +499,11 @@ export class TrafficSystem {
+         v.yaw *= 0.9;
+         v.chgCd -= dt;
+         if (v.lane === FAST_LANE[v.lane]) v.fastT += dt;
+-        if (v.chgCd <= 0 && z.jam < 0.55 && v.v > 4) {
++        if (v.chgCd <= 0 && z.jam < 0.9 && v.v > 2.5) {
+           v.chgCd = 0.7 + this.rnd() * 0.6;
+           const slow = SLOW_LANE[v.lane];
+           const fast = FAST_LANE[v.lane];
+-          if (v.lane === slow && ld.w && ld.gap < 22 + v.v * 0.9 && ld.w.v < v0e - 1.6 && this.laneFree(v, fast, bus, false, 10, 12)) {
++          if (v.lane === slow && ld.w && ld.gap < 22 + v.v * 0.9 && ld.w.v < v0e - 1.6 && this.laneFree(v, fast, bus, false, 10, 12, pat)) {
+             v.chg = { from: v.lane, to: fast, t: 0, dur: 2.4 };
+             if (v.dir === 1 && ld.w === bus && ld.gap < 40) this.requestHorn(v, 0);
+           } else if (v.lane === fast && v.fastT > 7 && v.v0 < 27 && this.laneFree(v, slow, bus, false, 22, 20)) {
+diff --git a/src/lib/brand.ts b/src/lib/brand.ts
+new file mode 100644
+index 0000000..e40e16c
+--- /dev/null
++++ b/src/lib/brand.ts
+@@ -0,0 +1,9 @@
++/**
++ * Institution branding printed on tickets and shown on the homepage.
++ * The wording is taken verbatim from the existing project data (the livery painted on both sides of the 3D coach,
++ * `BUS_SIDE_BRANDING` in components/three/Bus.tsx: "SATKHIRA GOVT COLLAGE ★ ACCOUNTING DEPARTMENT").
++ * Change the spelling here once and every ticket follows.
++ */
++export const COLLEGE_NAME = "Satkhira Govt Collage";
++export const DEPARTMENT_NAME = "Accounting Department";
++export const TOUR_NAME = "Kuakata Tour 2026";
+diff --git a/src/lib/ticketFormat.ts b/src/lib/ticketFormat.ts
+new file mode 100644
+index 0000000..24a8dfe
+--- /dev/null
++++ b/src/lib/ticketFormat.ts
+@@ -0,0 +1,30 @@
++import type { TicketData } from "./types";
++
++export const TBA = "To be announced";
++
++/** "Fri, 12 Jun 2026" from a YYYY-MM-DD string (no timezone shifting), or "To be announced". */
++export function formatTravelDate(iso: string | null): string {
++  if (!iso || !/^\d{4}-\d{2}-\d{2}$/.test(iso)) return TBA;
++  const d = new Date(`${iso}T00:00:00Z`);
++  if (Number.isNaN(d.getTime())) return TBA;
++  return d.toLocaleDateString("en-GB", { weekday: "short", day: "2-digit", month: "short", year: "numeric", timeZone: "UTC" });
++}
++
++/** Booking timestamp in Bangladesh time. */
++export function formatIssued(iso: string): string {
++  try {
++    return new Date(iso).toLocaleString("en-GB", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", timeZone: "Asia/Dhaka" });
++  } catch {
++    return iso;
++  }
++}
++
++export const isConfirmed = (t: TicketData) => t.status === "CONFIRMED";
++export const statusLabel = (t: TicketData) => (isConfirmed(t) ? "CONFIRMED" : t.status === "CANCELLED" ? "CANCELLED" : String(t.status).toUpperCase());
++export const genderLabel = (g: string) => (g === "female" ? "Female" : "Male");
++
++/** Printed on the stub: the data URL of the QR code of the ticket ID. */
++export async function ticketQr(reference: string, size = 240): Promise<string> {
++  const QR = await import("qrcode");
++  return QR.toDataURL(reference, { margin: 0, width: size, errorCorrectionLevel: "M", color: { dark: "#0b1730", light: "#00000000" } });
++}
+diff --git a/src/lib/ticketImage.ts b/src/lib/ticketImage.ts
+new file mode 100644
+index 0000000..d082e90
+--- /dev/null
++++ b/src/lib/ticketImage.ts
+@@ -0,0 +1,284 @@
++import { COLLEGE_NAME, DEPARTMENT_NAME, TOUR_NAME } from "./brand";
++import { formatIssued, formatTravelDate, genderLabel, isConfirmed, statusLabel, ticketQr } from "./ticketFormat";
++import type { TicketData } from "./types";
++
++/**
++ * Draws the premium ticket on a canvas and returns it as a PNG. It mirrors the on-screen <TicketCard> (same palette, same
++ * fields, same perforated stub) so a downloaded ticket looks exactly like the one on the page.
++ */
++
++const W = 1600;
++const H = 800;
++const SCALE = 2;
++const STUB_X = 1210;
++const NAVY = "#0b1730";
++const NAVY2 = "#16305c";
++const GOLD = "#d4a94a";
++const GOLD_SOFT = "#f2dca0";
++const IVORY = "#fbf7ec";
++const INK = "#0b1730";
++const MUTED = "#8a7a52";
++const SERIF = "'Iowan Old Style', 'Palatino Linotype', Palatino, 'Book Antiqua', Georgia, serif";
++const SANS = "ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif";
++const MONO = "ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace";
++
++type Ctx = CanvasRenderingContext2D & { letterSpacing?: string };
++
++function loadImage(src: string): Promise<HTMLImageElement> {
++  return new Promise((resolve, reject) => {
++    const img = new Image();
++    img.onload = () => resolve(img);
++    img.onerror = () => reject(new Error("image"));
++    img.src = src;
++  });
++}
++
++export async function renderTicketCanvas(t: TicketData): Promise<HTMLCanvasElement> {
++  const canvas = document.createElement("canvas");
++  canvas.width = W * SCALE;
++  canvas.height = H * SCALE;
++  const g = canvas.getContext("2d") as Ctx;
++  g.scale(SCALE, SCALE);
++  const qr = await loadImage(await ticketQr(t.reference, 360)).catch(() => null);
++
++  const track = (px: number) => {
++    if ("letterSpacing" in g) g.letterSpacing = `${px}px`;
++  };
++  const text = (s: string, x: number, y: number, o: { font: string; color: string; align?: CanvasTextAlign; track?: number; max?: number }) => {
++    let font = o.font;
++    g.font = font;
++    track(o.track ?? 0);
++    if (o.max) {
++      // shrink to fit
++      let size = parseInt(/(\d+)px/.exec(font)![1], 10);
++      while (g.measureText(s).width > o.max && size > 12) {
++        size -= 1;
++        font = font.replace(/\d+px/, `${size}px`);
++        g.font = font;
++      }
++    }
++    g.fillStyle = o.color;
++    g.textAlign = o.align ?? "left";
++    g.textBaseline = "alphabetic";
++    g.fillText(s, x, y);
++    track(0);
++  };
++  const label = (s: string, x: number, y: number, align: CanvasTextAlign = "left") =>
++    text(s.toUpperCase(), x, y, { font: `700 15px ${SANS}`, color: MUTED, track: 3, align });
++  const value = (s: string, x: number, y: number, max: number, size = 30) => text(s, x, y, { font: `700 ${size}px ${SERIF}`, color: INK, max });
++
++  // ---- card with perforation notches (cut out of the bitmap itself, so they are transparent) ----
++  const rr = (x: number, y: number, w: number, h: number, r: number) => {
++    g.beginPath();
++    g.roundRect(x, y, w, h, r);
++  };
++  const border = g.createLinearGradient(0, 0, W, H);
++  border.addColorStop(0, "#f2dca0");
++  border.addColorStop(0.5, "#b88a2e");
++  border.addColorStop(1, "#f2dca0");
++  rr(0, 0, W, H, 40);
++  g.fillStyle = border;
++  g.fill();
++  rr(5, 5, W - 10, H - 10, 35);
++  g.fillStyle = IVORY;
++  g.fill();
++
++  g.save();
++  rr(5, 5, W - 10, H - 10, 35);
++  g.clip();
++
++  // faint lattice on the ivory body
++  g.strokeStyle = "rgba(184,138,46,0.07)";
++  g.lineWidth = 1;
++  for (let i = -H; i < W; i += 34) {
++    g.beginPath();
++    g.moveTo(i, 0);
++    g.lineTo(i + H, H);
++    g.stroke();
++    g.beginPath();
++    g.moveTo(i + H, 0);
++    g.lineTo(i, H);
++    g.stroke();
++  }
++
++  // header
++  const hg = g.createLinearGradient(0, 0, W, 0);
++  hg.addColorStop(0, NAVY);
++  hg.addColorStop(1, NAVY2);
++  g.fillStyle = hg;
++  g.fillRect(0, 0, W, 218);
++  g.strokeStyle = "rgba(227,185,90,0.13)";
++  for (let x = -20; x < W + 40; x += 36) {
++    for (let y = -18; y < 238; y += 36) {
++      g.beginPath();
++      g.moveTo(x, y + 18);
++      g.lineTo(x + 18, y);
++      g.lineTo(x + 36, y + 18);
++      g.lineTo(x + 18, y + 36);
++      g.closePath();
++      g.stroke();
++    }
++  }
++  g.fillStyle = GOLD;
++  g.fillRect(0, 218, W, 5);
++
++  text("LUXURY COACH  ·  BOARDING PASS", 70, 62, { font: `700 18px ${SANS}`, color: GOLD, track: 5 });
++  text(COLLEGE_NAME.toUpperCase(), 70, 138, { font: `700 68px ${SERIF}`, color: "#ffffff", track: 3, max: 1100 });
++  g.fillStyle = GOLD;
++  g.fillRect(70, 160, 90, 3);
++  text(`${DEPARTMENT_NAME.toUpperCase()}   ·   ${TOUR_NAME.toUpperCase()}`, 70, 196, { font: `600 22px ${SANS}`, color: GOLD_SOFT, track: 4 });
++  // monogram
++  g.strokeStyle = GOLD;
++  g.lineWidth = 3;
++  g.beginPath();
++  g.arc(W - 120, 106, 56, 0, Math.PI * 2);
++  g.stroke();
++  g.lineWidth = 1;
++  g.beginPath();
++  g.arc(W - 120, 106, 47, 0, Math.PI * 2);
++  g.stroke();
++  text("K", W - 120, 128, { font: `700 62px ${SERIF}`, color: GOLD, align: "center" });
++
++  // route band
++  g.fillStyle = "rgba(11,23,48,0.04)";
++  g.fillRect(0, 223, STUB_X, 118);
++  label("Departure", 70, 262);
++  value(t.from, 70, 316, 420, 46);
++  label("Destination", STUB_X - 70, 262, "right");
++  g.textAlign = "right";
++  text(t.to, STUB_X - 70, 316, { font: `700 46px ${SERIF}`, color: INK, align: "right", max: 420 });
++  // dotted line with a coach in the middle
++  const mx = (70 + STUB_X - 70) / 2;
++  g.strokeStyle = GOLD;
++  g.lineWidth = 2.5;
++  g.setLineDash([2, 9]);
++  g.lineCap = "round";
++  g.beginPath();
++  g.moveTo(540, 292);
++  g.lineTo(mx - 52, 292);
++  g.moveTo(mx + 52, 292);
++  g.lineTo(STUB_X - 540 + 70, 292);
++  g.stroke();
++  g.setLineDash([]);
++  g.fillStyle = NAVY;
++  rr(mx - 38, 268, 76, 38, 10);
++  g.fill();
++  g.fillStyle = GOLD_SOFT;
++  for (let i = 0; i < 4; i++) {
++    rr(mx - 30 + i * 15, 275, 11, 11, 2);
++    g.fill();
++  }
++  g.fillStyle = GOLD;
++  g.fillRect(mx - 38, 292, 76, 3);
++  g.fillStyle = NAVY;
++  for (const dx of [-22, 22]) {
++    g.beginPath();
++    g.arc(mx + dx, 308, 6.5, 0, Math.PI * 2);
++    g.fill();
++    g.strokeStyle = IVORY;
++    g.lineWidth = 2;
++    g.stroke();
++  }
++  g.fillStyle = GOLD;
++  g.fillRect(70, 341, STUB_X - 140, 1.5);
++
++  // fields
++  const c1 = 70;
++  const c2 = 560;
++  const c3 = 880;
++  label("Passenger", c1, 392);
++  value(t.passengerName, c1, 446, 560, 44);
++  label("Phone", c3, 392);
++  value(t.phone ?? "Not provided", c3, 442, STUB_X - c3 - 50, 30);
++
++  label("Departure date", c1, 506);
++  value(formatTravelDate(t.departureDate), c1, 548, c2 - c1 - 30, 27);
++  label("Departure time & point", c2, 506);
++  value(t.departure, c2, 548, c3 - c2 + 150, 27);
++  label("Gender", c3 + 330, 506);
++  value(genderLabel(t.gender), c3 + 330, 548, 120, 27);
++
++  label("Coach", c1, 612);
++  value(`${t.busName} · ${t.busType}`, c1, 654, c2 - c1 - 30, 24);
++  label("Bus number", c2, 612);
++  value(t.busNumber, c2, 654, c3 - c2 - 30, 24);
++  label("Booking code", c3, 612);
++  text(t.bookingCode ?? "Issued by organiser", c3, 654, { font: `700 24px ${MONO}`, color: INK, max: STUB_X - c3 - 50 });
++
++  label("Seat location", c1, 716);
++  text(t.seatDescription || "Reserved seat", c1, 752, { font: `500 21px ${SANS}`, color: INK, max: c3 - c1 - 40 });
++  label("Issued", c3, 716);
++  text(formatIssued(t.bookedAt), c3, 752, { font: `600 21px ${SANS}`, color: INK, max: STUB_X - c3 - 50 });
++
++  // stub
++  g.fillStyle = "#f1e8cf";
++  g.fillRect(STUB_X, 223, W - STUB_X, H);
++  const cx = STUB_X + (W - STUB_X) / 2;
++  label("Seat", cx, 280, "center");
++  text(t.seatLabel, cx, 400, { font: `700 140px ${SERIF}`, color: INK, align: "center", max: 300 });
++  const ok = isConfirmed(t);
++  g.fillStyle = ok ? "#14805f" : "#c23b3b";
++  rr(cx - 100, 424, 200, 48, 24);
++  g.fill();
++  text(statusLabel(t), cx, 456, { font: `800 18px ${SANS}`, color: "#ffffff", align: "center", track: 3 });
++  if (qr) {
++    g.fillStyle = "#ffffff";
++    rr(cx - 84, 498, 168, 168, 12);
++    g.fill();
++    g.drawImage(qr, cx - 72, 510, 144, 144);
++  }
++  label("Ticket ID", cx, 706, "center");
++  text(t.reference, cx, 746, { font: `700 30px ${MONO}`, color: INK, align: "center", track: 2 });
++
++  // cancelled stamp
++  if (!ok) {
++    g.save();
++    g.translate(STUB_X / 2, 540);
++    g.rotate(-0.22);
++    g.globalAlpha = 0.16;
++    text("CANCELLED", 0, 0, { font: `800 170px ${SANS}`, color: "#c23b3b", align: "center", track: 8 });
++    g.restore();
++  }
++
++  // perforation
++  g.strokeStyle = "#cdbd8c";
++  g.lineWidth = 3;
++  g.setLineDash([3, 11]);
++  g.lineCap = "round";
++  g.beginPath();
++  g.moveTo(STUB_X, 262);
++  g.lineTo(STUB_X, H - 40);
++  g.stroke();
++  g.setLineDash([]);
++
++  // inner hairline frame
++  g.strokeStyle = "rgba(184,138,46,0.55)";
++  g.lineWidth = 1.5;
++  rr(16, 16, W - 32, H - 32, 26);
++  g.stroke();
++  g.restore();
++
++  // notches (true transparency)
++  g.globalCompositeOperation = "destination-out";
++  for (const y of [0, H]) {
++    g.beginPath();
++    g.arc(STUB_X, y, 22, 0, Math.PI * 2);
++    g.fill();
++  }
++  g.globalCompositeOperation = "source-over";
++  return canvas;
++}
++
++export async function downloadTicketPng(t: TicketData) {
++  const canvas = await renderTicketCanvas(t);
++  const blob: Blob | null = await new Promise((res) => canvas.toBlob(res, "image/png"));
++  if (!blob) throw new Error("Could not create the ticket image.");
++  const url = URL.createObjectURL(blob);
++  const a = document.createElement("a");
++  a.href = url;
++  a.download = `KuakataTour2026-Ticket-${t.reference}.png`;
++  document.body.appendChild(a);
++  a.click();
++  a.remove();
++  setTimeout(() => URL.revokeObjectURL(url), 4000);
++}
+diff --git a/src/lib/types.ts b/src/lib/types.ts
+index 37d12d0..6dbc69b 100644
+--- a/src/lib/types.ts
++++ b/src/lib/types.ts
+@@ -14,55 +14,30 @@ export interface RouteStop {
+   sub: string;
+ }
+ 
+-/** Choices for the ticket-search form (stops of the route + the scheduled date, if the organiser set one). */
+-export interface TripOptions {
+-  stops: RouteStop[];
+-  /** scheduled travel date of the trip (YYYY-MM-DD) or null when it has not been announced yet */
+-  scheduledDate: string | null;
+-  /** today's date in Bangladesh (YYYY-MM-DD) — earliest date that can be searched */
+-  today: string;
+-}
+-
+-export interface TripResult {
+-  id: string;
+-  busName: string;
+-  busNumber: string;
+-  busType: string;
+-  /** departure details entered by the organiser (time / meeting point) */
+-  departure: string;
+-  /** the date that was searched */
+-  date: string;
+-  dateStatus: "scheduled" | "to-be-announced";
+-  from: RouteStop;
+-  to: RouteStop;
+-  /** all stops the coach passes between (and including) the searched departure point and destination */
+-  stopsBetween: RouteStop[];
+-  totalSeats: number;
+-  availableSeats: number;
+-  soldOut: boolean;
+-}
+-
+-export type TripSearchReason = "wrong-direction" | "other-date" | "none";
+-
+-export interface TripSearchResponse {
+-  trips: TripResult[];
+-  /** why nothing was found (only when `trips` is empty) */
+-  reason?: TripSearchReason;
+-  message?: string;
+-  /** the date the trip actually runs on, when the searched date did not match */
+-  scheduledDate?: string | null;
+-}
+-
++/**
++ * Everything printed on a ticket. Every value comes from the database / the admin-managed bus configuration / the route
++ * definition at the moment the ticket is requested - nothing here is hard-coded per passenger.
++ */
+ export interface TicketData {
++  /** Ticket ID (booking reference), e.g. KT26-AB12CD */
+   reference: string;
++  /** Masked one-time booking code (KUAKATA-••••92), or null for reservations entered by an administrator */
++  bookingCode: string | null;
+   seatLabel: string;
+   seatDescription: string;
+   passengerName: string;
++  phone: string | null;
+   gender: Gender;
+   status: "CONFIRMED" | "CANCELLED" | string;
+   bookedAt: string;
+   busName: string;
+   busNumber: string;
+   busType: string;
++  /** departure time / meeting point text entered by the organiser */
+   departure: string;
++  /** scheduled travel date (YYYY-MM-DD), null until the organiser announces it */
++  departureDate: string | null;
++  /** first and last stop of the route the coach drives */
++  from: string;
++  to: string;
+ }
+diff --git a/src/lib/validation.ts b/src/lib/validation.ts
+index abe9028..9c84496 100644
+--- a/src/lib/validation.ts
++++ b/src/lib/validation.ts
+@@ -47,20 +47,49 @@ export function isRealDate(s: string): boolean {
+   return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === s;
+ }
+ 
+-/** Homepage ticket search: departure point, destination and travel date. */
+-export const tripSearchSchema = z
+-  .object({
+-    from: z.string().trim().min(1, "Select a departure point"),
+-    to: z.string().trim().min(1, "Select a destination"),
+-    date: z
+-      .string()
+-      .trim()
+-      .min(1, "Select a travel date")
+-      .refine(isRealDate, "Enter a valid travel date"),
+-  })
+-  .refine((v) => v.from !== v.to, { message: "Departure and destination must be different", path: ["to"] });
++/**
++ * Homepage "Find your ticket" retrieval. Three ways in, but passenger details are never enough on their own:
++ *  - code:  a ticket ID (KT26-XXXXXX) or booking code (KUAKATA-XXXXXX). Both are unguessable secrets issued to the passenger.
++ *  - phone: phone number AND the passenger name as booked.
++ *  - name:  passenger name AND (phone number OR seat number) of the same booking.
++ */
++const nameField = z
++  .string({ message: "Enter the passenger name" })
++  .transform(clean)
++  .pipe(z.string().min(2, "Enter the full passenger name").max(80, "Name is too long"));
++const phoneField = z
++  .string({ message: "Enter the phone number" })
++  .trim()
++  .max(24, "Enter a valid phone number")
++  .refine((s) => /^\+?[0-9][0-9\s-]{6,20}$/.test(s) && phoneKey(s) !== null, "Enter a valid phone number");
+ 
+-export type TripSearchInput = z.infer<typeof tripSearchSchema>;
++/** Canonical comparison key of a Bangladeshi / international phone number: its last 10 digits (needs at least 10 digits). */
++export function phoneKey(input: string): string | null {
++  const d = input.replace(/\D/g, "");
++  return d.length >= 10 && d.length <= 15 ? d.slice(-10) : null;
++}
++
++export const ticketLookupSchema = z.discriminatedUnion("method", [
++  z.object({
++    method: z.literal("code"),
++    code: z
++      .string({ message: "Enter your ticket ID or booking code" })
++      .trim()
++      .min(1, "Enter your ticket ID or booking code")
++      .max(40, "That ticket ID or booking code is not valid"),
++  }),
++  z.object({ method: z.literal("phone"), phone: phoneField, name: nameField }),
++  z.object({
++    method: z.literal("name"),
++    name: nameField,
++    verify: z
++      .string({ message: "Enter your phone number or seat number" })
++      .trim()
++      .min(1, "Enter your phone number or seat number")
++      .max(24, "Enter a valid phone number or seat number"),
++  }),
++]);
++export type TicketLookupInput = z.infer<typeof ticketLookupSchema>;
+ 
+ export const configSchema = z
+   .object({
+diff --git a/src/server/security.ts b/src/server/security.ts
+index eebc04e..83d2bb8 100644
+--- a/src/server/security.ts
++++ b/src/server/security.ts
+@@ -96,6 +96,12 @@ export function rateFail(key: string, windowMs: number) {
+   if (buckets.size > 5000) for (const [k, v] of buckets) if (v.reset < now) buckets.delete(k);
+ }
+ 
++/** Seconds until `key` may try again (0 when it is not blocked). */
++export function rateRetryAfter(key: string): number {
++  const b = buckets.get(key);
++  return b && b.reset > Date.now() ? Math.ceil((b.reset - Date.now()) / 1000) : 0;
++}
++
+ export const rateClear = (key: string) => void buckets.delete(key);
+ 
+ export function clientIp(req: Request): string {
+diff --git a/src/server/store.ts b/src/server/store.ts
+index 64a1322..2716fd0 100644
+--- a/src/server/store.ts
++++ b/src/server/store.ts
+@@ -3,8 +3,9 @@ import { randomInt } from "node:crypto";
+ import { db } from "@/db";
+ import { bookingCodes, bookings, busConfig } from "@/db/schema";
+ import { buildLayout, DEFAULT_CONFIG, type BusConfig, type Gender } from "@/lib/layout";
+-import type { SeatsPayload } from "@/lib/types";
+-import type { AdminBookingInput } from "@/lib/validation";
++import { ROUTE_STOPS } from "@/lib/stops";
++import type { SeatsPayload, TicketData } from "@/lib/types";
++import { phoneKey, type AdminBookingInput, type TicketLookupInput } from "@/lib/validation";
+ import { ApiError, pgErrorCode } from "./http";
+ import { codeHint, generateCode, hashCode, maskCode, normalizeCode } from "./security";
+ 
+@@ -47,17 +48,28 @@ export async function publicSeats(): Promise<SeatsPayload> {
+   };
+ }
+ 
+-export async function getTicket(reference: string) {
+-  const rows = await db.select().from(bookings).where(eq(bookings.reference, reference)).limit(1);
+-  const t = rows[0];
+-  if (!t) throw new ApiError(404, "not_found", "Ticket not found.");
++/* --------------------------------- tickets --------------------------------- */
++
++const SHOWN_STOPS = { from: ROUTE_STOPS[0]?.name ?? "Satkhira", to: ROUTE_STOPS[ROUTE_STOPS.length - 1]?.name ?? "Kuakata" };
++
++/** Builds the printable ticket of already-loaded booking rows (one query for the masked booking codes, one for the config). */
++export async function ticketsFromRows(rows: BookingRow[]): Promise<TicketData[]> {
++  if (!rows.length) return [];
+   const config = await getConfig();
+-  const seat = buildLayout(config).seats.find((s) => s.label === t.seatLabel);
+-  return {
++  const seats = buildLayout(config).seats;
++  const ids = rows.map((r) => r.bookingCodeId).filter((x): x is number => x !== null);
++  const hints = new Map<number, string>();
++  if (ids.length) {
++    const hs = await db.select({ id: bookingCodes.id, hint: bookingCodes.codeHint }).from(bookingCodes).where(inArray(bookingCodes.id, ids));
++    for (const h of hs) hints.set(h.id, h.hint);
++  }
++  return rows.map((t) => ({
+     reference: t.reference,
++    bookingCode: t.bookingCodeId !== null && hints.has(t.bookingCodeId) ? maskCode(hints.get(t.bookingCodeId)!) : null,
+     seatLabel: t.seatLabel,
+-    seatDescription: seat?.description ?? "",
++    seatDescription: seats.find((s) => s.label === t.seatLabel)?.description ?? "",
+     passengerName: t.passengerName,
++    phone: t.phone,
+     gender: t.gender as Gender,
+     status: t.bookingStatus,
+     bookedAt: t.createdAt.toISOString(),
+@@ -65,9 +77,73 @@ export async function getTicket(reference: string) {
+     busNumber: config.busNumber,
+     busType: config.busType,
+     departure: config.departure,
+-  };
++    departureDate: config.departureDate ?? null,
++    from: SHOWN_STOPS.from,
++    to: SHOWN_STOPS.to,
++  }));
++}
++
++export async function getTicket(reference: string): Promise<TicketData> {
++  const rows = await db.select().from(bookings).where(eq(bookings.reference, reference)).limit(1);
++  if (!rows[0]) throw new ApiError(404, "not_found", "Ticket not found.");
++  return (await ticketsFromRows(rows))[0];
+ }
+ 
++const normName = (s: string) => s.replace(/\s+/g, " ").trim().normalize("NFC").toLowerCase();
++const REF_RE = /^KT26-?([A-HJ-NP-Z2-9]{6})$/;
++
++/**
++ * Existing-booking retrieval for the homepage. Every query is parameterised and returns only rows that satisfy the
++ * COMPLETE verification of the chosen method, so a caller can never learn anything about other passengers:
++ *  - code:  exact ticket ID (bookings.reference) or exact booking code (HMAC lookup in booking_codes)
++ *  - phone: phone's last 10 digits AND exact (case / spacing-insensitive) passenger name
++ *  - name:  exact passenger name AND (phone's last 10 digits OR seat number) of the same booking
++ * Returns an empty list when nothing matches - the caller must not reveal which detail was wrong.
++ */
++export async function findTickets(q: TicketLookupInput): Promise<TicketData[]> {
++  let rows: BookingRow[] = [];
++  if (q.method === "code") {
++    const raw = q.code.replace(/\s+/g, "").toUpperCase();
++    const ref = REF_RE.exec(raw);
++    if (ref) {
++      rows = await db.select().from(bookings).where(eq(bookings.reference, `KT26-${ref[1]}`)).limit(1);
++    } else {
++      const code = normalizeCode(raw);
++      if (!code) throw new ApiError(400, "validation", "Enter a ticket ID such as KT26-AB12CD or a booking code such as KUAKATA-AB12CD.");
++      rows = (
++        await db
++          .select({ b: bookings })
++          .from(bookingCodes)
++          .innerJoin(bookings, eq(bookings.id, bookingCodes.bookingId))
++          .where(eq(bookingCodes.codeHash, hashCode(code)))
++          .limit(1)
++      ).map((r) => r.b);
++    }
++  } else if (q.method === "phone") {
++    const key = phoneKey(q.phone)!;
++    const cands = await db.select().from(bookings).where(phoneMatches(key)).orderBy(asc(bookings.id)).limit(50);
++    rows = cands.filter((r) => normName(r.passengerName) === normName(q.name));
++  } else {
++    const v = q.verify.replace(/\s+/g, "");
++    const seat = /^[A-Za-z][0-9]{1,2}$/.test(v) ? v.toUpperCase() : null;
++    const key = seat ? null : phoneKey(v);
++    if (!seat && !key) throw new ApiError(400, "validation", "Enter the phone number or the seat number (for example A3) of the booking.");
++    const cands = await db
++      .select()
++      .from(bookings)
++      .where(seat ? eq(bookings.seatLabel, seat) : phoneMatches(key!))
++      .orderBy(asc(bookings.id))
++      .limit(50);
++    rows = cands.filter((r) => normName(r.passengerName) === normName(q.name));
++  }
++  // confirmed tickets first, newest last; at most a handful are ever returned
++  rows.sort((a, b) => Number(b.bookingStatus === "CONFIRMED") - Number(a.bookingStatus === "CONFIRMED") || a.id - b.id);
++  return ticketsFromRows(rows.slice(0, 6));
++}
++
++/** Parameterised comparison of the last 10 digits of the stored phone number. */
++const phoneMatches = (key: string) => sql`right(regexp_replace(coalesce(${bookings.phone}, ''), '[^0-9]', '', 'g'), 10) = ${key}`;
++
+ /* -------------------------------- bookings -------------------------------- */
+ 
+ const REF_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+diff --git a/src/server/trips.ts b/src/server/trips.ts
+deleted file mode 100644
+index 4ffe9a2..0000000
+--- a/src/server/trips.ts
++++ /dev/null
+@@ -1,73 +0,0 @@
+-import { ROUTE_STOPS } from "@/lib/stops";
+-import type { RouteStop, TripOptions, TripSearchResponse } from "@/lib/types";
+-import type { TripSearchInput } from "@/lib/validation";
+-import { ApiError } from "./http";
+-import { publicSeats } from "./store";
+-
+-/** Today's date in Bangladesh (YYYY-MM-DD) — the tour runs on Bangladesh time. */
+-export function todayInDhaka(now = new Date()): string {
+-  return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Dhaka", year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
+-}
+-
+-export async function tripOptions(): Promise<TripOptions> {
+-  const { config } = await publicSeats();
+-  return { stops: ROUTE_STOPS, scheduledDate: config.departureDate ?? null, today: todayInDhaka() };
+-}
+-
+-const stopById = (id: string): RouteStop | undefined => ROUTE_STOPS.find((s) => s.id === id);
+-
+-/**
+- * Looks up the trips that match a search, from the real data of the booking system:
+- *  - the coach (name, number, type, departure details, optional scheduled date) comes from the admin-managed bus configuration,
+- *  - the stops come from the route the 3D journey is built on,
+- *  - the seat counts come from the live bookings table (the same numbers the seat-selection page uses).
+- * The coach runs one way, Satkhira -> Kuakata, so the departure point must come before the destination.
+- */
+-export async function searchTrips(input: TripSearchInput): Promise<TripSearchResponse> {
+-  const from = stopById(input.from);
+-  const to = stopById(input.to);
+-  if (!from) throw new ApiError(400, "validation", "Select a departure point from the list");
+-  if (!to) throw new ApiError(400, "validation", "Select a destination from the list");
+-  if (input.date < todayInDhaka()) throw new ApiError(400, "validation", "Travel date cannot be in the past");
+-
+-  const i = ROUTE_STOPS.indexOf(from);
+-  const j = ROUTE_STOPS.indexOf(to);
+-  if (i >= j) {
+-    return {
+-      trips: [],
+-      reason: "wrong-direction",
+-      message: `The coach travels from Satkhira to Kuakata only, so it does not run from ${from.name} to ${to.name}. Choose a destination further along the route.`,
+-    };
+-  }
+-
+-  const seats = await publicSeats();
+-  const { config } = seats;
+-  if (config.departureDate && config.departureDate !== input.date) {
+-    return {
+-      trips: [],
+-      reason: "other-date",
+-      scheduledDate: config.departureDate,
+-      message: "There is no trip on the selected date.",
+-    };
+-  }
+-
+-  return {
+-    trips: [
+-      {
+-        id: "kuakata-express",
+-        busName: config.busName,
+-        busNumber: config.busNumber,
+-        busType: config.busType,
+-        departure: config.departure,
+-        date: input.date,
+-        dateStatus: config.departureDate ? "scheduled" : "to-be-announced",
+-        from,
+-        to,
+-        stopsBetween: ROUTE_STOPS.slice(i, j + 1),
+-        totalSeats: seats.stats.total,
+-        availableSeats: seats.stats.available,
+-        soldOut: seats.stats.available <= 0,
+-      },
+-    ],
+-  };
+-}
+diff --git a/tests/e2e/v8-ticket-search.mjs b/tests/e2e/v8-ticket-search.mjs
+deleted file mode 100644
+index 0991f67..0000000
+--- a/tests/e2e/v8-ticket-search.mjs
++++ /dev/null
+@@ -1,55 +0,0 @@
+-import { chromium } from "playwright";
+-const BASE = "http://localhost:3000";
+-const browser = await chromium.launch({ args: ["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"] });
+-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+-const bad = [];
+-async function run(name, vp) {
+-  const ctx = await browser.newContext({ viewport: vp, hasTouch: vp.width < 600 });
+-  const page = await ctx.newPage();
+-  page.on("response", (r) => { if (r.status() >= 400) bad.push(r.status() + " " + r.url()); });
+-  await page.goto(BASE + "/");
+-  await page.waitForSelector("form[aria-label='Search for tickets'] select:not([disabled])", { timeout: 60000 });
+-  await sleep(2500);
+-  await page.screenshot({ path: `/tmp/pw/shots/${name}-home.png` });
+-  const txt = (await page.locator("body").innerText()).toLowerCase();
+-  console.log(name, "has 'explore & book':", txt.includes("explore"), " has 'book your seat':", txt.includes("book your seat"), " has 'book a seat':", txt.includes("book a seat"));
+-  const links = await page.locator("a[href^='#/book']").count();
+-  console.log(name, "links to /book on home before search:", links);
+-  const sel = page.locator("form[aria-label='Search for tickets'] select");
+-  const date = page.locator("form[aria-label='Search for tickets'] input[type=date]");
+-  const btn = page.getByRole("button", { name: /search tickets/i });
+-  // 1 invalid: no departure
+-  await sel.nth(0).selectOption("");
+-  await btn.click(); await sleep(300);
+-  console.log(name, "invalid ->", (await page.locator("[role=alert]").allInnerTexts()).join(" | "));
+-  await page.screenshot({ path: `/tmp/pw/shots/${name}-invalid.png` });
+-  // 2 same stop
+-  await sel.nth(0).selectOption("khulna"); await sel.nth(1).selectOption("khulna");
+-  await btn.click(); await sleep(300);
+-  console.log(name, "same ->", (await page.locator("[role=alert]").allInnerTexts()).join(" | "));
+-  // 3 empty date
+-  await sel.nth(1).selectOption("barishal"); await date.fill(""); await btn.click(); await sleep(300);
+-  console.log(name, "no date ->", (await page.locator("[role=alert]").allInnerTexts()).join(" | "));
+-  // 4 wrong date (scheduled is 2030-06-15)
+-  await date.fill("2030-01-01"); await btn.click(); await sleep(1200);
+-  console.log(name, "other date ->", (await page.locator("[aria-live=polite]").innerText()).replace(/\n/g, " / "));
+-  await page.screenshot({ path: `/tmp/pw/shots/${name}-nodate.png` });
+-  // 5 valid
+-  await date.fill("2030-06-15"); await btn.click(); await sleep(1200);
+-  console.log(name, "valid ->", (await page.locator("[aria-live=polite]").innerText()).replace(/\n/g, " / "));
+-  await page.screenshot({ path: `/tmp/pw/shots/${name}-results.png` });
+-  // 6 wrong direction
+-  await sel.nth(0).selectOption("barishal"); await sel.nth(1).selectOption("khulna"); await btn.click(); await sleep(1200);
+-  console.log(name, "direction ->", (await page.locator("[aria-live=polite]").innerText()).replace(/\n/g, " / "));
+-  // 7 continue to booking
+-  await sel.nth(0).selectOption("khulna"); await sel.nth(1).selectOption("barishal"); await btn.click(); await sleep(1200);
+-  await page.getByRole("link", { name: /select seats/i }).click();
+-  await sleep(3000);
+-  console.log(name, "after continue hash:", await page.evaluate(() => location.hash));
+-  await page.screenshot({ path: `/tmp/pw/shots/${name}-book.png` });
+-  await ctx.close();
+-}
+-await run("desktop", { width: 1280, height: 800 });
+-await run("mobile", { width: 390, height: 844 });
+-console.log("bad responses:", [...new Set(bad)]);
+-await browser.close();
+diff --git a/tests/e2e/v9-tickets.mjs b/tests/e2e/v9-tickets.mjs
+new file mode 100644
+index 0000000..9a61c7b
+--- /dev/null
++++ b/tests/e2e/v9-tickets.mjs
+@@ -0,0 +1,114 @@
++// Playwright end-to-end test of the V9 ticket features (needs a running server, a booking code and a booked seat).
++//   BASE=http://localhost:3100 CODE=KUAKATA-XXXXXX SEAT=B2 REF=KT26-XXXXXX NAME="Rahim Uddin" PHONE=01712345678 node tests/e2e/v9-tickets.mjs
++import { chromium } from "playwright";
++import fs from "node:fs";
++const BASE = process.env.BASE ?? "http://localhost:3100";
++const OUT = process.env.OUT ?? "/tmp/pw/shots";
++fs.mkdirSync(OUT, { recursive: true });
++const { CODE, SEAT = "B2", REF, NAME, PHONE } = process.env;
++const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
++const browser = await chromium.launch({ args: ["--disable-webgl", "--disable-3d-apis", "--disable-gpu"] });
++const results = [];
++const check = (name, ok, extra = "") => { results.push(ok); console.log(`${ok ? "PASS" : "FAIL"}  ${name} ${extra}`); };
++
++for (const [label, vp] of [["desktop", { width: 1280, height: 860 }], ["mobile", { width: 390, height: 844 }]]) {
++  const ctx = await browser.newContext({ viewport: vp, hasTouch: vp.width < 600, acceptDownloads: true, deviceScaleFactor: vp.width < 600 ? 2 : 1 });
++  const page = await ctx.newPage();
++  const errs = [];
++  page.on("pageerror", (e) => errs.push(String(e)));
++  await page.goto(BASE + "/");
++  await page.getByRole("heading", { name: /find your ticket/i }).waitFor({ timeout: 60000 });
++  const body = (await page.locator("body").innerText()).toLowerCase();
++  check(`${label}: homepage shows Find Your Ticket + supporting text`, body.includes("already booked? retrieve your ticket using your booking information."));
++  check(`${label}: no trip-search controls on homepage`, (await page.locator("select, input[type=date]").count()) === 0);
++  await page.screenshot({ path: `${OUT}/${label}-home.png` });
++
++  // 1. not found
++  await page.getByRole("textbox", { name: "Ticket ID or booking code" }).fill("KT26-ZZZZ22");
++  await page.getByRole("button", { name: /find my ticket/i }).click();
++  await page.getByText(/could not find a booking/i).waitFor();
++  check(`${label}: not-found message`, true);
++  // 2. client validation
++  await page.getByRole("textbox", { name: "Ticket ID or booking code" }).fill("");
++  await page.getByRole("button", { name: /find my ticket/i }).click();
++  check(`${label}: empty input validation`, await page.getByText(/enter your ticket id or booking code/i).isVisible());
++
++  // 3. by ticket id -> ticket -> download
++  if (REF) {
++    await page.getByRole("textbox", { name: "Ticket ID or booking code" }).fill(REF);
++    await page.getByRole("button", { name: /find my ticket/i }).click();
++    await page.getByRole("dialog").waitFor();
++    const txt = await page.getByRole("dialog").innerText();
++    check(`${label}: ticket shows college, passenger, phone, seat, ID, status`, /satkhira govt collage/i.test(txt) && txt.includes(NAME) && txt.includes(PHONE) && txt.includes(REF) && /confirmed/i.test(txt), "");
++    await sleep(900);
++    await page.screenshot({ path: `${OUT}/${label}-ticket.png` });
++    const [dl] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: /download ticket/i }).click()]);
++    const file = `${OUT}/${label}-downloaded.png`;
++    await dl.saveAs(file);
++    check(`${label}: PNG download works`, fs.statSync(file).size > 20000, `(${fs.statSync(file).size} bytes, ${dl.suggestedFilename()})`);
++    await page.getByRole("button", { name: /close/i }).first().click();
++  }
++  // 4. phone + name, name + seat tabs
++  if (PHONE && NAME) {
++    await page.getByRole("tab", { name: /phone number/i }).click();
++    await page.getByRole("textbox", { name: "Phone number" }).fill(PHONE);
++    await page.getByRole("textbox", { name: /passenger name/i }).fill(NAME);
++    await page.getByRole("button", { name: /find my ticket/i }).click();
++    await page.getByRole("dialog").waitFor();
++    check(`${label}: phone + name search`, true);
++    await page.keyboard.press("Escape");
++    await page.getByRole("tab", { name: /passenger name/i }).click();
++    await page.getByRole("textbox", { name: "Passenger name" }).fill(NAME);
++    await page.getByRole("textbox", { name: /phone number or seat/i }).fill("Z9");
++    await page.getByRole("button", { name: /find my ticket/i }).click();
++    await page.getByText(/could not find a booking/i).waitFor();
++    check(`${label}: name + wrong verifier is rejected`, true);
++  }
++  check(`${label}: no page errors`, errs.length === 0, errs.join("|"));
++  await ctx.close();
++}
++
++// ---- booking flow (2D seat map, no WebGL) ----
++if (CODE) {
++  const ctx = await browser.newContext({ viewport: { width: 1280, height: 860 } });
++  const page = await ctx.newPage();
++  await page.goto(BASE + "/#/book");
++  await page.getByRole("button", { name: new RegExp(`^Seat ${SEAT},`) }).first().waitFor({ timeout: 60000 });
++  await page.getByRole("button", { name: new RegExp(`^Seat ${SEAT},`) }).first().click();
++  await page.getByRole("button", { name: /book seat/i }).first().click();
++  await page.getByRole("textbox", { name: "Passenger name" }).fill("Nusrat Jahan");
++  await page.getByRole("radio", { name: /female/i }).click();
++  // failure first: wrong code must NOT show the loading animation
++  await page.getByRole("textbox", { name: "Booking code" }).fill("KUAKATA-AAAAAA");
++  let sawIssuing = false;
++  page.on("framenavigated", () => {});
++  const watcher = (async () => { for (let i = 0; i < 40; i++) { if (await page.getByText("Issuing your ticket").isVisible().catch(() => false)) sawIssuing = true; await sleep(50); } })();
++  await page.getByRole("button", { name: /reserve seat/i }).click();
++  await page.getByText(/booking code is not valid/i).first().waitFor();
++  await watcher;
++  check("booking: failed booking shows an error and NO loading animation", !sawIssuing);
++  // success
++  await page.getByRole("textbox", { name: "Booking code" }).fill(CODE);
++  await page.getByRole("textbox", { name: /phone number/i }).fill("01898765432");
++  const t0 = Date.now();
++  const respP = page.waitForResponse((r) => r.url().endsWith("/api/bookings") && r.request().method() === "POST");
++  const btn = page.getByRole("button", { name: /reserve seat/i });
++  await btn.dblclick(); // double click must produce one request only
++  const resp = await respP;
++  const tResp = Date.now();
++  await page.getByText("Issuing your ticket").waitFor({ timeout: 5000 });
++  const tAnim = Date.now();
++  await page.screenshot({ path: `${OUT}/booking-issuing.png` });
++  await page.getByRole("dialog", { name: /your ticket is ready/i }).waitFor({ timeout: 5000 });
++  const tTicket = Date.now();
++  check("booking: POST returned 201 with ticket", resp.status() === 201);
++  check("booking: animation lasted about 1 s", tTicket - tAnim > 800 && tTicket - tAnim < 1500, `(animation visible ${tTicket - tAnim} ms; response to ticket ${tTicket - tResp} ms)`);
++  const txt = await page.getByRole("dialog").innerText();
++  check("booking: ticket shows the saved booking", txt.includes("Nusrat Jahan") && txt.includes("01898765432") && txt.includes(SEAT) && /KT26-[A-Z0-9]{6}/.test(txt));
++  await sleep(800);
++  await page.screenshot({ path: `${OUT}/booking-ticket.png` });
++  await ctx.close();
++}
++await browser.close();
++console.log(results.every(Boolean) ? "\nALL PASSED" : "\nSOME FAILED");
++process.exit(results.every(Boolean) ? 0 : 1);
+diff --git a/tests/sim/congestion.ts b/tests/sim/congestion.ts
+new file mode 100644
+index 0000000..baba573
+--- /dev/null
++++ b/tests/sim/congestion.ts
+@@ -0,0 +1,105 @@
++/**
++ * Headless congestion scenarios for the traffic-aware bus model (no WebGL needed).
++ *   npx tsx tests/sim/congestion.ts [rootDir]     rootDir defaults to the current project; point it at an older checkout to compare.
++ *
++ * For every scenario the bus is placed upstream of a traffic condition and driven through it with several random seeds:
++ *   empty        no other vehicles at all
++ *   moderate     open highway, light traffic (22 vehicles)
++ *   heavy        approach to Khulna (the heaviest congestion zone), 52 vehicles
++ *   market       every town / market zone of the route, 52 vehicles
++ * Reported per scenario (averaged over seeds, worst case where stated):
++ *   avg          mean speed over the run (km/h)
++ *   stuck        seconds with speed < 2 km/h
++ *   longest      longest continuous stretch with speed < 5 km/h (s, worst seed)
++ *   idle-w-gap   seconds standing/crawling (< 5 km/h) although the road ahead had more than 20 m free -> must be ~0
++ *   recover      seconds to climb back to 90 % of cruise speed after the zone cleared
++ *   minGap       smallest bumper-to-bumper distance between two vehicles in one lane (must stay positive)
++ */
++import * as THREE from "three";
++import path from "node:path";
++import { pathToFileURL } from "node:url";
++
++const root = path.resolve(process.argv[2] ?? ".");
++const w = (f: string) => pathToFileURL(path.join(root, "src/components/three/world", f + ".ts")).href;
++
++interface Result {
++  avg: number;
++  stuck: number;
++  longest: number;
++  idle: number;
++  recover: number;
++  minGap: number;
++  overlaps: number;
++}
++
++async function main() {
++  const { TrafficSystem } = await import(w("traffic"));
++  const { createMotion } = await import(w("types"));
++  const { createBend, fillBend, trafficAt, STATIONS } = await import(w("route"));
++  const sim = await import(w("simulation"));
++  const cfg = await import(w("config"));
++  const cruise = cfg.BUS_SPEED as number;
++
++  function run(cap: number, startAt: number, seconds: number, seed: number, clearAfter?: number): Result {
++    const state = sim.createTrafficState();
++    state.rng = 1000 + seed * 7919;
++    const tr = new TrafficSystem(cap, new THREE.MeshBasicMaterial(), startAt, state);
++    const m = createMotion(startAt);
++    m.playing = true;
++    m.cruise = cruise;
++    m.v = cruise * 0.9;
++    const bend = createBend();
++    const dt = 1 / 30;
++    let sum = 0, n = 0, stuck = 0, longest = 0, cur = 0, idle = 0, minGap = 999, overlaps = 0;
++    let clearedAt = -1, recovered = -1;
++    for (let t = 0; t < seconds; t += dt) {
++      fillBend(bend, m.offset, tr.lat, tr.yaw);
++      tr.update(dt, m, 0, bend);
++      tr.horns.length = 0;
++      tr.busHorn = 0;
++      const mg = tr.minGap();
++      minGap = Math.min(minGap, mg);
++      if (mg < 0) overlaps++;
++      if (t < 8) continue;
++      const kmh = m.v * 3.6;
++      sum += kmh;
++      n++;
++      if (kmh < 2) stuck += dt;
++      if (kmh < 5) {
++        cur += dt;
++        longest = Math.max(longest, cur);
++        if (m.gap > 20) idle += dt;
++      } else cur = 0;
++      if (clearAfter !== undefined && clearedAt < 0 && m.offset > clearAfter && trafficAt(m.offset).jam < 0.05) clearedAt = t;
++      if (clearedAt >= 0 && recovered < 0 && m.v >= 0.9 * cruise) recovered = t - clearedAt;
++    }
++    return { avg: n ? sum / n : 0, stuck, longest, idle, recover: recovered, minGap, overlaps };
++  }
++
++  const SEEDS = [1, 2, 3, 4, 5, 6];
++  const f = (x: number, d = 1) => x.toFixed(d);
++  function report(name: string, rs: Result[]) {
++    const mean = (g: (r: Result) => number) => rs.reduce((a, r) => a + g(r), 0) / rs.length;
++    const max = (g: (r: Result) => number) => Math.max(...rs.map(g));
++    const rec = rs.filter((r) => r.recover >= 0);
++    console.log(
++      `${name.padEnd(24)} avg ${f(mean((r) => r.avg), 0).padStart(3)} km/h | stuck ${f(mean((r) => r.stuck)).padStart(5)}s | longest<5 ${f(max((r) => r.longest)).padStart(5)}s | idle-w-gap ${f(mean((r) => r.idle)).padStart(5)}s | recover ${rec.length ? f(rec.reduce((a, r) => a + r.recover, 0) / rec.length) + "s" : "n/a"} | minGap ${f(Math.min(...rs.map((r) => r.minGap)))} m, overlaps ${rs.reduce((a, r) => a + r.overlaps, 0)}`,
++    );
++  }
++
++  type St = { id: string; en: string; c: number; jamHw: number };
++  const stations = STATIONS as St[];
++  const openStart = (stations[0].c + stations[1].c) / 2 - 800;
++  report("empty road", SEEDS.map((s) => run(0, openStart, 120, s)));
++  report("moderate (22 veh)", SEEDS.map((s) => run(22, openStart, 200, s)));
++
++  const k = stations.find((s) => s.id === "khulna")!;
++  report("heavy: Khulna (52)", SEEDS.map((s) => run(52, k.c - k.jamHw * 2.6, 330, s, k.c + k.jamHw * 2)));
++  for (const st of stations) {
++    if (st.id === "khulna") continue;
++    const start = Math.max(0, st.c - st.jamHw * 2.4);
++    report(`market: ${st.en}`, SEEDS.map((s) => run(52, start, 30 + (st.jamHw * 4.8) / 8 + 40, s, st.c + st.jamHw * 1.95)));
++  }
++  report("whole journey (34 veh)", [1, 2, 3].map((s) => run(34, 0, 1300, s)));
++}
++void main();
+-- 
+2.39.5
+

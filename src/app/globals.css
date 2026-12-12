@@ -328,3 +328,83 @@ html { scroll-behavior: smooth; }
 @media (prefers-reduced-motion: reduce) {
   .loader-ring { animation-duration: 2.4s; }
 }
+
+/* ------------------------------------------------------------------ */
+/*  Premium ticket                                                     */
+/* ------------------------------------------------------------------ */
+.ticket-wrap {
+  filter: drop-shadow(0 26px 34px rgba(0, 0, 0, 0.5));
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
+.ticket-wrap * {
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
+.ticket-shell {
+  --stub-w: 15rem;
+  --stub-h: 12rem;
+  --notch: 13px;
+  padding: 3px;
+  border-radius: 27px;
+  background: linear-gradient(135deg, #f2dca0, #b88a2e 50%, #f2dca0);
+  /* real half-circle cut-outs at the perforation (transparent, so they work on any background) */
+  -webkit-mask:
+    radial-gradient(circle var(--notch) at 0 calc(100% - var(--stub-h) - 3px), #0000 97%, #000),
+    radial-gradient(circle var(--notch) at 100% calc(100% - var(--stub-h) - 3px), #0000 97%, #000);
+  -webkit-mask-composite: source-in;
+  mask:
+    radial-gradient(circle var(--notch) at 0 calc(100% - var(--stub-h) - 3px), #0000 97%, #000),
+    radial-gradient(circle var(--notch) at 100% calc(100% - var(--stub-h) - 3px), #0000 97%, #000);
+  mask-composite: intersect;
+}
+@container (min-width: 42rem) {
+  .ticket-shell {
+    -webkit-mask:
+      radial-gradient(circle var(--notch) at calc(100% - var(--stub-w) - 3px) 0, #0000 97%, #000),
+      radial-gradient(circle var(--notch) at calc(100% - var(--stub-w) - 3px) 100%, #0000 97%, #000);
+    -webkit-mask-composite: source-in;
+    mask:
+      radial-gradient(circle var(--notch) at calc(100% - var(--stub-w) - 3px) 0, #0000 97%, #000),
+      radial-gradient(circle var(--notch) at calc(100% - var(--stub-w) - 3px) 100%, #0000 97%, #000);
+    mask-composite: intersect;
+  }
+}
+
+/* Ticket issuing animation */
+@keyframes issue-bar {
+  from { transform: scaleX(0); }
+  to { transform: scaleX(1); }
+}
+.issue-bar {
+  transform-origin: left center;
+  animation: issue-bar 1s cubic-bezier(0.4, 0, 0.2, 1) forwards;
+}
+@keyframes ticket-reveal {
+  from { opacity: 0; transform: translateY(18px) scale(0.985); }
+  to { opacity: 1; transform: none; }
+}
+.ticket-reveal { animation: ticket-reveal 0.55s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+@media (prefers-reduced-motion: reduce) {
+  .ticket-reveal { animation: none; }
+  .issue-bar { animation-duration: 0.01s; }
+}
+
+@media print {
+  .print-reset {
+    position: static !important;
+    overflow: visible !important;
+    height: auto !important;
+    max-height: none !important;
+    background: none !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
+  .ticket-wrap {
+    filter: none !important;
+  }
+  @page {
+    size: A4 landscape;
+    margin: 10mm;
+  }
+}

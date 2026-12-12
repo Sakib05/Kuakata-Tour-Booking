@@ -3,8 +3,9 @@ import { randomInt } from "node:crypto";
 import { db } from "@/db";
 import { bookingCodes, bookings, busConfig } from "@/db/schema";
 import { buildLayout, DEFAULT_CONFIG, type BusConfig, type Gender } from "@/lib/layout";
-import type { SeatsPayload } from "@/lib/types";
-import type { AdminBookingInput } from "@/lib/validation";
+import { ROUTE_STOPS } from "@/lib/stops";
+import type { SeatsPayload, TicketData } from "@/lib/types";
+import { phoneKey, type AdminBookingInput, type TicketLookupInput } from "@/lib/validation";
 import { ApiError, pgErrorCode } from "./http";
 import { codeHint, generateCode, hashCode, maskCode, normalizeCode } from "./security";
 
@@ -47,17 +48,28 @@ export async function publicSeats(): Promise<SeatsPayload> {
   };
 }
 
-export async function getTicket(reference: string) {
-  const rows = await db.select().from(bookings).where(eq(bookings.reference, reference)).limit(1);
-  const t = rows[0];
-  if (!t) throw new ApiError(404, "not_found", "Ticket not found.");
+/* --------------------------------- tickets --------------------------------- */
+
+const SHOWN_STOPS = { from: ROUTE_STOPS[0]?.name ?? "Satkhira", to: ROUTE_STOPS[ROUTE_STOPS.length - 1]?.name ?? "Kuakata" };
+
+/** Builds the printable ticket of already-loaded booking rows (one query for the masked booking codes, one for the config). */
+export async function ticketsFromRows(rows: BookingRow[]): Promise<TicketData[]> {
+  if (!rows.length) return [];
   const config = await getConfig();
-  const seat = buildLayout(config).seats.find((s) => s.label === t.seatLabel);
-  return {
+  const seats = buildLayout(config).seats;
+  const ids = rows.map((r) => r.bookingCodeId).filter((x): x is number => x !== null);
+  const hints = new Map<number, string>();
+  if (ids.length) {
+    const hs = await db.select({ id: bookingCodes.id, hint: bookingCodes.codeHint }).from(bookingCodes).where(inArray(bookingCodes.id, ids));
+    for (const h of hs) hints.set(h.id, h.hint);
+  }
+  return rows.map((t) => ({
     reference: t.reference,
+    bookingCode: t.bookingCodeId !== null && hints.has(t.bookingCodeId) ? maskCode(hints.get(t.bookingCodeId)!) : null,
     seatLabel: t.seatLabel,
-    seatDescription: seat?.description ?? "",
+    seatDescription: seats.find((s) => s.label === t.seatLabel)?.description ?? "",
     passengerName: t.passengerName,
+    phone: t.phone,
     gender: t.gender as Gender,
     status: t.bookingStatus,
     bookedAt: t.createdAt.toISOString(),
@@ -65,8 +77,72 @@ export async function getTicket(reference: string) {
     busNumber: config.busNumber,
     busType: config.busType,
     departure: config.departure,
-  };
+    departureDate: config.departureDate ?? null,
+    from: SHOWN_STOPS.from,
+    to: SHOWN_STOPS.to,
+  }));
 }
+
+export async function getTicket(reference: string): Promise<TicketData> {
+  const rows = await db.select().from(bookings).where(eq(bookings.reference, reference)).limit(1);
+  if (!rows[0]) throw new ApiError(404, "not_found", "Ticket not found.");
+  return (await ticketsFromRows(rows))[0];
+}
+
+const normName = (s: string) => s.replace(/\s+/g, " ").trim().normalize("NFC").toLowerCase();
+const REF_RE = /^KT26-?([A-HJ-NP-Z2-9]{6})$/;
+
+/**
+ * Existing-booking retrieval for the homepage. Every query is parameterised and returns only rows that satisfy the
+ * COMPLETE verification of the chosen method, so a caller can never learn anything about other passengers:
+ *  - code:  exact ticket ID (bookings.reference) or exact booking code (HMAC lookup in booking_codes)
+ *  - phone: phone's last 10 digits AND exact (case / spacing-insensitive) passenger name
+ *  - name:  exact passenger name AND (phone's last 10 digits OR seat number) of the same booking
+ * Returns an empty list when nothing matches - the caller must not reveal which detail was wrong.
+ */
+export async function findTickets(q: TicketLookupInput): Promise<TicketData[]> {
+  let rows: BookingRow[] = [];
+  if (q.method === "code") {
+    const raw = q.code.replace(/\s+/g, "").toUpperCase();
+    const ref = REF_RE.exec(raw);
+    if (ref) {
+      rows = await db.select().from(bookings).where(eq(bookings.reference, `KT26-${ref[1]}`)).limit(1);
+    } else {
+      const code = normalizeCode(raw);
+      if (!code) throw new ApiError(400, "validation", "Enter a ticket ID such as KT26-AB12CD or a booking code such as KUAKATA-AB12CD.");
+      rows = (
+        await db
+          .select({ b: bookings })
+          .from(bookingCodes)
+          .innerJoin(bookings, eq(bookings.id, bookingCodes.bookingId))
+          .where(eq(bookingCodes.codeHash, hashCode(code)))
+          .limit(1)
+      ).map((r) => r.b);
+    }
+  } else if (q.method === "phone") {
+    const key = phoneKey(q.phone)!;
+    const cands = await db.select().from(bookings).where(phoneMatches(key)).orderBy(asc(bookings.id)).limit(50);
+    rows = cands.filter((r) => normName(r.passengerName) === normName(q.name));
+  } else {
+    const v = q.verify.replace(/\s+/g, "");
+    const seat = /^[A-Za-z][0-9]{1,2}$/.test(v) ? v.toUpperCase() : null;
+    const key = seat ? null : phoneKey(v);
+    if (!seat && !key) throw new ApiError(400, "validation", "Enter the phone number or the seat number (for example A3) of the booking.");
+    const cands = await db
+      .select()
+      .from(bookings)
+      .where(seat ? eq(bookings.seatLabel, seat) : phoneMatches(key!))
+      .orderBy(asc(bookings.id))
+      .limit(50);
+    rows = cands.filter((r) => normName(r.passengerName) === normName(q.name));
+  }
+  // confirmed tickets first, newest last; at most a handful are ever returned
+  rows.sort((a, b) => Number(b.bookingStatus === "CONFIRMED") - Number(a.bookingStatus === "CONFIRMED") || a.id - b.id);
+  return ticketsFromRows(rows.slice(0, 6));
+}
+
+/** Parameterised comparison of the last 10 digits of the stored phone number. */
+const phoneMatches = (key: string) => sql`right(regexp_replace(coalesce(${bookings.phone}, ''), '[^0-9]', '', 'g'), 10) = ${key}`;
 
 /* -------------------------------- bookings -------------------------------- */
 

@@ -47,20 +47,49 @@ export function isRealDate(s: string): boolean {
   return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === s;
 }
 
-/** Homepage ticket search: departure point, destination and travel date. */
-export const tripSearchSchema = z
-  .object({
-    from: z.string().trim().min(1, "Select a departure point"),
-    to: z.string().trim().min(1, "Select a destination"),
-    date: z
-      .string()
-      .trim()
-      .min(1, "Select a travel date")
-      .refine(isRealDate, "Enter a valid travel date"),
-  })
-  .refine((v) => v.from !== v.to, { message: "Departure and destination must be different", path: ["to"] });
+/**
+ * Homepage "Find your ticket" retrieval. Three ways in, but passenger details are never enough on their own:
+ *  - code:  a ticket ID (KT26-XXXXXX) or booking code (KUAKATA-XXXXXX). Both are unguessable secrets issued to the passenger.
+ *  - phone: phone number AND the passenger name as booked.
+ *  - name:  passenger name AND (phone number OR seat number) of the same booking.
+ */
+const nameField = z
+  .string({ message: "Enter the passenger name" })
+  .transform(clean)
+  .pipe(z.string().min(2, "Enter the full passenger name").max(80, "Name is too long"));
+const phoneField = z
+  .string({ message: "Enter the phone number" })
+  .trim()
+  .max(24, "Enter a valid phone number")
+  .refine((s) => /^\+?[0-9][0-9\s-]{6,20}$/.test(s) && phoneKey(s) !== null, "Enter a valid phone number");
 
-export type TripSearchInput = z.infer<typeof tripSearchSchema>;
+/** Canonical comparison key of a Bangladeshi / international phone number: its last 10 digits (needs at least 10 digits). */
+export function phoneKey(input: string): string | null {
+  const d = input.replace(/\D/g, "");
+  return d.length >= 10 && d.length <= 15 ? d.slice(-10) : null;
+}
+
+export const ticketLookupSchema = z.discriminatedUnion("method", [
+  z.object({
+    method: z.literal("code"),
+    code: z
+      .string({ message: "Enter your ticket ID or booking code" })
+      .trim()
+      .min(1, "Enter your ticket ID or booking code")
+      .max(40, "That ticket ID or booking code is not valid"),
+  }),
+  z.object({ method: z.literal("phone"), phone: phoneField, name: nameField }),
+  z.object({
+    method: z.literal("name"),
+    name: nameField,
+    verify: z
+      .string({ message: "Enter your phone number or seat number" })
+      .trim()
+      .min(1, "Enter your phone number or seat number")
+      .max(24, "Enter a valid phone number or seat number"),
+  }),
+]);
+export type TicketLookupInput = z.infer<typeof ticketLookupSchema>;
 
 export const configSchema = z
   .object({

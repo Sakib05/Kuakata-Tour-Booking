@@ -14,55 +14,30 @@ export interface RouteStop {
   sub: string;
 }
 
-/** Choices for the ticket-search form (stops of the route + the scheduled date, if the organiser set one). */
-export interface TripOptions {
-  stops: RouteStop[];
-  /** scheduled travel date of the trip (YYYY-MM-DD) or null when it has not been announced yet */
-  scheduledDate: string | null;
-  /** today's date in Bangladesh (YYYY-MM-DD) — earliest date that can be searched */
-  today: string;
-}
-
-export interface TripResult {
-  id: string;
-  busName: string;
-  busNumber: string;
-  busType: string;
-  /** departure details entered by the organiser (time / meeting point) */
-  departure: string;
-  /** the date that was searched */
-  date: string;
-  dateStatus: "scheduled" | "to-be-announced";
-  from: RouteStop;
-  to: RouteStop;
-  /** all stops the coach passes between (and including) the searched departure point and destination */
-  stopsBetween: RouteStop[];
-  totalSeats: number;
-  availableSeats: number;
-  soldOut: boolean;
-}
-
-export type TripSearchReason = "wrong-direction" | "other-date" | "none";
-
-export interface TripSearchResponse {
-  trips: TripResult[];
-  /** why nothing was found (only when `trips` is empty) */
-  reason?: TripSearchReason;
-  message?: string;
-  /** the date the trip actually runs on, when the searched date did not match */
-  scheduledDate?: string | null;
-}
-
+/**
+ * Everything printed on a ticket. Every value comes from the database / the admin-managed bus configuration / the route
+ * definition at the moment the ticket is requested - nothing here is hard-coded per passenger.
+ */
 export interface TicketData {
+  /** Ticket ID (booking reference), e.g. KT26-AB12CD */
   reference: string;
+  /** Masked one-time booking code (KUAKATA-••••92), or null for reservations entered by an administrator */
+  bookingCode: string | null;
   seatLabel: string;
   seatDescription: string;
   passengerName: string;
+  phone: string | null;
   gender: Gender;
   status: "CONFIRMED" | "CANCELLED" | string;
   bookedAt: string;
   busName: string;
   busNumber: string;
   busType: string;
+  /** departure time / meeting point text entered by the organiser */
   departure: string;
+  /** scheduled travel date (YYYY-MM-DD), null until the organiser announces it */
+  departureDate: string | null;
+  /** first and last stop of the route the coach drives */
+  from: string;
+  to: string;
 }
