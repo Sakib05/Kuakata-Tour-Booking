@@ -1,4 +1,6 @@
 @import "tailwindcss";
+@import "@fontsource/noto-sans-bengali/bengali-700.css";
+@import "@fontsource/noto-sans-bengali/bengali-500.css";
 
 @theme {
   --color-ink: #070c18;

@@ -14,7 +14,6 @@ export interface Part {
 }
 
 const _c = new THREE.Color();
-const _m = new THREE.Matrix4();
 const _q = new THREE.Quaternion();
 const _e = new THREE.Euler();
 const _p = new THREE.Vector3();

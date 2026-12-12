@@ -1,5 +1,6 @@
 import * as THREE from "three";
-import { BED_Y, CH, RIVER_BANK, RIVER_C, RIVER_HW, ROAD_C, WATER_Y, envWeights, wrapLoop } from "./config";
+import { BED_Y, CH, LOOP, ROAD_C, WATER_Y, envWeights, wrapLoop } from "./config";
+import { riverFactor } from "./route";
 import { fbm, lerp, sstep, vnoise } from "./math";
 
 /**
@@ -24,9 +25,9 @@ function profile(x: number, sw: number) {
   return lerp(s, 0, (x - 19.4) / 0.1);
 }
 
-export function riverFactor(u: number) {
-  return sstep(RIVER_HW + RIVER_BANK, RIVER_HW, Math.abs(u - RIVER_C));
-}
+export { riverFactor };
+/** Lattice period (in noise cells) of a periodic noise with frequency `f` along the looping route. */
+const P = (f: number) => Math.round(LOOP * f);
 
 /** Smooth landform (without the road profile). */
 export function baseHeight(x: number, j: number, w: number[]) {
@@ -37,21 +38,21 @@ export function baseHeight(x: number, j: number, w: number[]) {
   const amp = 3 * w[0] + 8 * w[1] + 15 * w[2] + 18 * w[3] + (right ? 7 : 3) * w[4];
   let h = 0;
   if (away > 0) {
-    const n = fbm(x * 0.0125, u * 0.0125, 4, 60);
+    const n = fbm(x * 0.0125, u * 0.0125, 4, P(0.0125));
     h += Math.max(0, n - 0.32) * 2.2 * amp * away;
     const far = sstep(180, 520, d);
     if (far > 0) {
-      const ridge = fbm(x * 0.00625 + 9.1, u * 0.00625, 3, 30);
+      const ridge = fbm(x * 0.00625 + 9.1, u * 0.00625, 3, P(0.00625) / 1);
       h += far * Math.max(0, ridge - 0.3) * (8 * w[0] + 14 * w[1] + 22 * w[2] + 34 * w[3] + (right ? 30 : 0) * w[4]);
     }
   }
-  h += (fbm(x * 0.03, u * 0.03, 2, 144) - 0.5) * 0.9 * sstep(12, 40, d);
+  h += (fbm(x * 0.03, u * 0.03, 2, P(0.03)) - 0.5) * 0.9 * sstep(12, 40, d);
   // sea on the bus' left (coast only), shaped as a gently sloping beach
   const sea = w[4] * sstep(-52, -105, x);
-  if (sea > 0) h = lerp(h, -7.4 + vnoise(x * 0.02, u * 0.02, 96) * 0.8, sea);
+  if (sea > 0) h = lerp(h, -7.4 + vnoise(x * 0.02, u * 0.02, P(0.02)) * 0.8, sea);
   // river valley crossing the route
   const rv = riverFactor(u);
-  if (rv > 0) h = lerp(h, BED_Y + (vnoise(x * 0.03, u * 0.03, 144) - 0.5) * 0.9, rv);
+  if (rv > 0) h = lerp(h, BED_Y + (vnoise(x * 0.03, u * 0.03, P(0.03)) - 0.5) * 0.9, rv);
   return h;
 }
 
@@ -114,7 +115,7 @@ export function colorAt(x: number, j: number, w: number[], h: number, out: Float
   } else {
     const d = Math.abs(x - ROAD_C);
     const t = sstep(10, 130, d);
-    const patch = vnoise(x * 0.045 + 3.3, u * 0.045, 216);
+    const patch = vnoise(x * 0.045 + 3.3, u * 0.045, P(0.045));
     const dirtK = sstep(0.58, 0.85, patch) * 0.45;
     for (let i = 0; i < 5; i++) {
       const base = [
@@ -153,7 +154,7 @@ export function colorAt(x: number, j: number, w: number[], h: number, out: Float
     r = lerp(r, PAL.rock[0], rock);
     g = lerp(g, PAL.rock[1], rock);
     b = lerp(b, PAL.rock[2], rock);
-    const k = 0.9 + 0.2 * vnoise(x * 0.11, u * 0.11, 528);
+    const k = 0.9 + 0.2 * vnoise(x * 0.11, u * 0.11, P(0.11));
     r *= k;
     g *= k;
     b *= k;

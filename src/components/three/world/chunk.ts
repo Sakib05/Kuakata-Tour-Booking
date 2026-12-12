@@ -1,5 +1,6 @@
 import * as THREE from "three";
-import { BRIDGE_A, BRIDGE_B, CH, LOOP, NCH, RIVER_C, WATER_Y, envWeights, wrapLoop } from "./config";
+import { CH, LOOP, NCH, WATER_Y, envWeights, wrapLoop } from "./config";
+import { FOOT_U, OVER_U, RIVERS, bridgeA, bridgeB, onBridgeU } from "./route";
 import { clamp, hash2, mulberry32 } from "./math";
 import { groundY, riverFactor } from "./terrain";
 
@@ -153,8 +154,6 @@ const LOTS: Row[][] = [
 ];
 const NONE = 0, TOWER = 1, MID = 2, SHOP = 3, HOUSE = 4, STATION = 5, SHED = 6, HOTEL = 7, SHACK = 8;
 
-const FOOT_U = [260, 640, 1080, 1300];
-const OVER_U = [1700, 2050, 2380];
 
 interface Rect {
   x0: number;
@@ -174,10 +173,7 @@ export function generateChunk(k: number, density: number): ChunkData {
   const w = [0, 0, 0, 0, 0];
   const W = (jl: number) => envWeights(j0 + jl, w);
   const gy = (x: number, jl: number) => groundY(x, j0 + jl);
-  const onBridge = (jl: number) => {
-    const u = wrapLoop(j0 + jl);
-    return u > BRIDGE_A - 4 && u < BRIDGE_B + 4;
-  };
+  const onBridge = (jl: number) => onBridgeU(wrapLoop(j0 + jl));
   const rects: Rect[] = [];
   const free = (x: number, zl: number, m = 2) => rects.every((r) => x < r.x0 - m || x > r.x1 + m || zl < r.z0 - m || zl > r.z1 + m);
 
@@ -325,15 +321,17 @@ export function generateChunk(k: number, density: number): ChunkData {
     const jl = loopBase + u - j0;
     if (jl >= 0 && jl < CH) E.add("overpass", 0, 0, jl, 1, 1, 1, 0);
   }
-  {
-    const jl = loopBase + RIVER_C - j0;
-    if (jl >= 0 && jl < CH) E.add("pylon", 0, 0, jl, 1, 1, 1, 0);
+  for (const r of RIVERS) {
+    const jl = loopBase + r.c - j0;
+    if (r.pylon && jl >= 0 && jl < CH) E.add("pylon", 0, 0, jl, 1, 1, 1, 0);
   }
 
-  // bridge deck, parapets and piers
-  {
-    const a = Math.max(j0, loopBase + BRIDGE_A);
-    const b = Math.min(j0 + CH, loopBase + BRIDGE_B);
+  // bridge deck, parapets and piers (one per river crossing of the route)
+  for (const r of RIVERS) {
+    const A = bridgeA(r);
+    const B = bridgeB(r);
+    const a = Math.max(j0, loopBase + A);
+    const b = Math.min(j0 + CH, loopBase + B);
     if (b > a + 0.1) {
       const c = (a + b) / 2 - j0;
       const len = b - a;
@@ -346,7 +344,7 @@ export function generateChunk(k: number, density: number): ChunkData {
     for (let s = Math.ceil((j0 - 24) / 48); s * 48 + 24 < j0 + CH; s++) {
       const jp = s * 48;
       const u = wrapLoop(jp);
-      if (u < BRIDGE_A + 24 || u > BRIDGE_B - 24) continue;
+      if (u < A + 24 || u > B - 24) continue;
       const jl = jp - j0;
       if (jl < 0 || jl >= CH) continue;
       for (const x of [0.5, 12.3]) E.add("box", x, -8.2, jl, 1.5, 6.2, 1.5, 0, PAL.conc);

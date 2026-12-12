@@ -9,6 +9,7 @@ import { CameraRig, type PresetName, type ViewName } from "./CameraRig";
 import { Driver, Passengers } from "./People";
 import { Seats } from "./Seats";
 import { MODES, type Motion, type SceneryMode } from "./scenery";
+import { createMotion } from "./world/types";
 import { JourneyWorld } from "./world/World";
 
 export interface BusSceneProps {
@@ -29,7 +30,7 @@ export interface BusSceneProps {
 }
 
 /** Hero shot starts on the coast at golden hour. */
-const HERO_START = 3900;
+const HERO_START = 11500;
 const HERO_HOUR = 18.2;
 
 function MotionDriver({ motion, playing, speed }: { motion: React.MutableRefObject<Motion>; playing: boolean; speed: number }) {
@@ -42,11 +43,10 @@ function MotionDriver({ motion, playing, speed }: { motion: React.MutableRefObje
       m.offset = jump;
       (window as unknown as { __KT_JUMP?: number }).__KT_JUMP = undefined;
     }
+    // The speed itself is produced by the traffic-aware bus model inside the world (world/traffic.ts): the driver
+    // cruises at `cruise`, slows for queues / towns, overtakes slow vehicles and stops in jams.
     m.playing = playing;
-    const target = playing ? speed : 0;
-    m.v += (target - m.v) * Math.min(1, dt * 1.6);
-    if (!playing && m.v < 0.03) m.v = 0;
-    m.offset += m.v * dt;
+    m.cruise = speed;
     m.own += (m.v / Math.max(1, speed)) * 14 * dt;
   });
   return null;
@@ -114,7 +114,7 @@ function Headlights({ dims }: { dims: BusDims }) {
 }
 
 export const BusScene = memo(function BusScene(p: BusSceneProps) {
-  const motion = useRef<Motion>({ offset: p.hero ? HERO_START : 0, own: 0, v: 0, playing: false });
+  const motion = useRef<Motion>(createMotion(p.hero ? HERO_START : 0));
   const seat = useMemo(() => p.layout.seats.find((s) => s.label === p.selected) ?? null, [p.layout, p.selected]);
   const inSeat = p.mode === "seat";
   const peopleKey = useMemo(

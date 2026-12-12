@@ -1,6 +1,7 @@
 "use client";
 
 import * as THREE from "three";
+import { FrontSign, SideLivery } from "./LiveryText";
 import { useFrame } from "@react-three/fiber";
 import { memo, useEffect, useMemo, useRef, type MutableRefObject } from "react";
 import { CEIL_Y, DRIVER_SEAT_DZ, FLOOR_Y, PITCH, ROOF_TOP, WHEEL_DZ, WHEEL_R_RING, WHEEL_TILT, WHEEL_Y, driverX, type Layout } from "@/lib/layout";
@@ -33,20 +34,6 @@ function extrude(shape: THREE.Shape, depth: number) {
 /** Exact livery wording painted on BOTH sides of the coach (the ★ is drawn as a vector star so it never depends on a font glyph). */
 export const BUS_SIDE_BRANDING = "SATKHIRA GOVT COLLAGE ★ ACCOUNTING DEPARTMENT";
 
-function starPath(g: CanvasRenderingContext2D, cx: number, cy: number, R: number) {
-  const r = R * 0.4;
-  g.beginPath();
-  for (let i = 0; i < 10; i++) {
-    const rad = i % 2 === 0 ? R : r;
-    const a = -Math.PI / 2 + (i * Math.PI) / 5;
-    const x = cx + Math.cos(a) * rad;
-    const y = cy + Math.sin(a) * rad;
-    if (i === 0) g.moveTo(x, y);
-    else g.lineTo(x, y);
-  }
-  g.closePath();
-}
-
 function sideTexture(length: number) {
   const bandLen = length - 1.2;
   const w = 3072;
@@ -70,81 +57,12 @@ function sideTexture(length: number) {
   g.fillRect(0, rail * 2, w, Math.max(1, rail * 0.3));
   g.fillRect(0, h - rail * 2 - Math.max(1, rail * 0.3), w, Math.max(1, rail * 0.3));
 
-  const [left, right] = BUS_SIDE_BRANDING.split("★").map((t) => t.trim());
-  let fs = h * 0.44;
-  const font = (px: number) => `800 ${px}px "Trebuchet MS", "Segoe UI", Roboto, Arial, Helvetica, sans-serif`;
-  const layout = (px: number) => {
-    g.font = font(px);
-    const track = px * 0.09;
-    const width = (t: string) => [...t].reduce((a, ch) => a + g.measureText(ch).width + track, -track);
-    const lw = width(left);
-    const rw = width(right);
-    const starW = px * 0.95;
-    const gap = px * 0.8;
-    return { track, lw, rw, starW, gap, total: lw + rw + starW + gap * 2 };
-  };
-  let L = layout(fs);
-  if (L.total > w * 0.94) {
-    fs *= (w * 0.94) / L.total;
-    L = layout(fs);
-  }
-  const drawText = (t: string, x0: number, y: number) => {
-    g.font = font(fs);
-    let x = x0;
-    for (const ch of t) {
-      g.fillText(ch, x, y);
-      x += g.measureText(ch).width + L.track;
-    }
-  };
-  g.textAlign = "left";
-  g.textBaseline = "middle";
-  const y = h / 2 + fs * 0.03;
-  const x = (w - L.total) / 2;
-  // soft drop shadow for depth, then the crisp cream lettering
-  for (const pass of [0, 1]) {
-    let px = x;
-    g.save();
-    if (pass === 0) {
-      g.translate(fs * 0.04, fs * 0.05);
-      g.fillStyle = "rgba(0,0,0,0.45)";
-    } else {
-      g.fillStyle = "#fff6dc";
-    }
-    drawText(left, px, y);
-    px += L.lw + L.gap;
-    starPath(g, px + L.starW / 2, h / 2 + fs * 0.01, L.starW / 2);
-    if (pass === 1) g.fillStyle = "#ffd25a";
-    g.fill();
-    if (pass === 1) {
-      g.lineWidth = Math.max(1, fs * 0.035);
-      g.strokeStyle = "#b8862a";
-      g.stroke();
-      g.fillStyle = "#fff6dc";
-    }
-    px += L.starW + L.gap;
-    drawText(right, px, y);
-    g.restore();
-  }
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
-  t.anisotropy = 8;
-  return t;
-}
-
-function signTexture() {
-  const c = document.createElement("canvas");
-  c.width = 1024;
-  c.height = 128;
-  const g = c.getContext("2d")!;
-  g.fillStyle = "#07080a";
-  g.fillRect(0, 0, 1024, 128);
-  g.fillStyle = "#ffb43a";
-  g.font = "700 76px 'Courier New', monospace";
-  g.textAlign = "center";
-  g.textBaseline = "middle";
-  g.fillText("KUAKATA TOUR 2026", 512, 68);
-  const t = new THREE.CanvasTexture(c);
-  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 16;
+  t.generateMipmaps = true;
+  t.minFilter = THREE.LinearMipmapLinearFilter;
+  t.magFilter = THREE.LinearFilter;
   return t;
 }
 
@@ -282,7 +200,7 @@ export const Bus = memo(function Bus({
     return { sideGeo, frontGeo, rearGeo, roofGeo };
   }, [L, W, wheelZ, dims.rowZ]);
 
-  const textures = useMemo(() => ({ side: sideTexture(L), sign: signTexture() }), [L]);
+  const textures = useMemo(() => ({ side: sideTexture(L) }), [L]);
   useEffect(
     () => () => {
       geos.sideGeo.dispose();
@@ -290,7 +208,6 @@ export const Bus = memo(function Bus({
       geos.rearGeo.dispose();
       geos.roofGeo.dispose();
       textures.side.dispose();
-      textures.sign.dispose();
     },
     [geos, textures],
   );
@@ -366,14 +283,16 @@ export const Bus = memo(function Bus({
 
       {/* ---------- Livery decals ---------- */}
       {[1, -1].map((s) => (
-        <mesh key={s} name={s > 0 ? "branding-right" : "branding-left"} position={[s * (W / 2 + 0.004), FLOOR_Y + 0.33, 0]} rotation={[0, s * (Math.PI / 2), 0]} material={brandMat}>
-          <planeGeometry args={[bandLen, 0.62]} />
-        </mesh>
+        <group key={s} name={s > 0 ? "branding-right" : "branding-left"} position={[s * (W / 2 + 0.004), FLOOR_Y + 0.33, 0]} rotation={[0, s * (Math.PI / 2), 0]}>
+          <mesh material={brandMat}>
+            <planeGeometry args={[bandLen, 0.62]} />
+          </mesh>
+          <SideLivery bandLen={bandLen} bandH={0.62} />
+        </group>
       ))}
-      <mesh position={[0, 3.2, -L / 2 - 0.004]} rotation={[0, Math.PI, 0]}>
-        <planeGeometry args={[Math.min(W - 0.8, 2.0), 0.26]} />
-        <meshBasicMaterial map={textures.sign} toneMapped={false} />
-      </mesh>
+      <group position={[0, 3.2, -L / 2 - 0.004]} rotation={[0, Math.PI, 0]}>
+        <FrontSign width={Math.min(W - 0.8, 2.0)} height={0.26} />
+      </group>
       {/* gold pin-stripe */}
       {[1, -1].map((s) => (
         <mesh key={s} position={[s * (W / 2 + 0.003), FLOOR_Y + 0.7, 0]}>

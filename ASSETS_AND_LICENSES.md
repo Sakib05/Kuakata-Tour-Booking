@@ -21,3 +21,8 @@ are created procedurally in `src/components/three/world/*` (merged geometries + 
 scenery models are optimised procedural meshes and the sky / reflections are generated from the live day-night model
 (PMREM of the procedural sky) instead of a fixed HDRI. Poly Haven / Sketchfab GLB packs can be added later through `world/kinds.ts`
 (each kind is just geometry + material).
+
+## V6 additions
+* Fonts (SIL Open Font License 1.1): Montserrat ExtraBold and Share Tech Mono (only used at build time to extract the bus lettering outlines),
+  Noto Sans Bengali 500/700 (bundled via `@fontsource`, used for Bengali place names on signs and in the UI).
+* Audio: 100 % procedurally synthesised at runtime (Web Audio API / AudioWorklet) — no audio files, no third-party samples.

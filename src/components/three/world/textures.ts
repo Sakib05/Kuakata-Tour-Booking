@@ -181,10 +181,11 @@ function directionSign(lines: [string, string][], bg = "#0e6a46") {
   g.textBaseline = "middle";
   lines.forEach(([name, km], i) => {
     const y = 110 + i * 150;
-    g.font = "bold 92px Arial, Helvetica, sans-serif";
+    g.font = "bold 84px Arial, Helvetica, sans-serif";
     g.textAlign = "left";
     g.fillText(name, 70, y);
     g.textAlign = "right";
+    g.font = 'bold 70px "Noto Sans Bengali", "Nirmala UI", sans-serif';
     g.fillText(km, 880, y);
   });
   // arrow
@@ -247,19 +248,19 @@ export type SignId = "dir1" | "dir2" | "speed80" | "speed60" | "info" | "ad1" | 
 export function makeSignTextures(): Record<SignId, THREE.CanvasTexture> {
   return {
     dir1: directionSign([
-      ["Kuakata", "215 km"],
-      ["Patuakhali", "148 km"],
+      ["Kuakata", "কুয়াকাটা"],
+      ["Patuakhali", "পটুয়াখালী"],
     ]),
     dir2: directionSign([
-      ["Barishal", "96 km"],
-      ["Kuakata Sea Beach", "215 km"],
+      ["Barishal", "বরিশাল"],
+      ["Kuakata Sea Beach", "কুয়াকাটা"],
     ]),
     speed80: speedSign("80"),
     speed60: speedSign("60"),
     info: directionSign(
       [
-        ["Rest Area", "2 km"],
-        ["Fuel · Food", "2 km"],
+        ["Rest Area", "বিশ্রাম"],
+        ["Fuel · Food", "জ্বালানি"],
       ],
       "#14508f",
     ),

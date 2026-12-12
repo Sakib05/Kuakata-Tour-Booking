@@ -4,16 +4,20 @@ import * as THREE from "three";
 import { useFrame, useThree } from "@react-three/fiber";
 import { useEffect, useMemo, type MutableRefObject } from "react";
 import { generateChunk, type ChunkData } from "./chunk";
-import { BUS_SPEED, CH, QUALITY, dominantEnv, envWeights, type Quality, type QualityCfg } from "./config";
+import { CH, QUALITY, dominantEnv, envWeights, type Quality, type QualityCfg } from "./config";
 import { buildKinds, KindPool } from "./kinds";
-import { clamp, lerp } from "./math";
+import { lerp } from "./math";
 import { createMaterials, createWorldUniforms, type WorldMaterials } from "./materials";
 import { createSkyMaterial, createWater, type WaterHandle } from "./shaders";
 import { applyTodToUniforms, createSkyUniforms, createTod, sampleTod } from "./sky";
 import { journey, TOD_HOURS, useJourneyQuality } from "./store";
 import { createTerrainGeometry, fillTerrain } from "./terrain";
-import { TrafficSystem } from "./vehicles";
+import { TrafficSystem } from "./traffic";
 import type { Motion } from "./types";
+import { bendifyTree, createBendUniforms, syncBendUniforms, type BendUniforms } from "./bend";
+import { createBend, fillBend, onBridgeU, placeAt, wrapLoop, type BendState } from "./route";
+import { RouteSigns } from "./signs";
+import { getVehicleAudio, type AudioFrame, type SoundVehicle } from "@/lib/vehicleAudio";
 
 const ROAD_LEN = 700;
 const mod = (n: number, m: number) => ((n % m) + m) % m;
@@ -53,6 +57,17 @@ export class WorldRuntime {
   private dome: THREE.Mesh;
   private domeMat: THREE.ShaderMaterial;
   private traffic: TrafficSystem;
+  readonly bend: BendState = createBend();
+  private bendU: BendUniforms = createBendUniforms();
+  private signs: RouteSigns;
+  private lastCur = -2;
+  private lastBridge = -1;
+  private lastU = -1;
+  private noticeT = 0;
+  /** the traffic model (read by the audio driver) */
+  get trafficSystem() {
+    return this.traffic;
+  }
   private sun: THREE.DirectionalLight;
   private amb = new THREE.AmbientLight(0xffffff, 0.4);
   private hemi = new THREE.HemisphereLight(0xffffff, 0x445533, 0.8);
@@ -97,7 +112,7 @@ export class WorldRuntime {
     }
 
     // road + markings (one long strip, scrolled by whole 24 m periods)
-    this.roadGeo = new THREE.PlaneGeometry(16.8, ROAD_LEN);
+    this.roadGeo = new THREE.PlaneGeometry(16.8, ROAD_LEN, 1, 140);
     this.roadGeo.rotateX(-Math.PI / 2);
     this.road = new THREE.Mesh(this.roadGeo, this.mats.road);
     this.road.receiveShadow = true;
@@ -109,7 +124,7 @@ export class WorldRuntime {
     this.root.add(this.road, this.marks);
 
     // water + sky
-    this.water = createWater(this.sky, q.waterWaves);
+    this.water = createWater(this.sky, q.waterWaves, this.bendU);
     this.root.add(this.water.mesh);
     this.domeMat = createSkyMaterial(this.sky, q.cloudOct);
     this.dome = new THREE.Mesh(new THREE.SphereGeometry(900, 32, 16), this.domeMat);
@@ -137,7 +152,11 @@ export class WorldRuntime {
 
     this.traffic = new TrafficSystem(q.traffic, this.mats.shadowSq, o.startOffset);
     this.root.add(this.traffic.root);
-    this.traffic.update(0, o.startOffset, 0, 0);
+    this.signs = new RouteSigns(this.root, o.gl.capabilities.getMaxAnisotropy());
+    fillBend(this.bend, o.startOffset, 0, 0);
+    syncBendUniforms(this.bendU, this.bend);
+    // every world material gets the road-bend vertex transform; culling is disabled because bent geometry moves away from its rest-pose bounds
+    bendifyTree(this.root, this.bendU, [this.mats.shadowRound, this.mats.shadowSq, this.mats.poolMat]);
 
     this.applyTod();
     this.ensure(Math.floor(o.startOffset / CH));
@@ -280,6 +299,11 @@ export class WorldRuntime {
     }
     this.applyTod();
 
+    // traffic + the bus' own (traffic-aware) speed, then the road bend for the new position
+    this.traffic.update(dt, m, this.tod.night, this.bend);
+    fillBend(this.bend, m.offset, this.traffic.lat, this.traffic.yaw);
+    syncBendUniforms(this.bendU, this.bend);
+    this.signs.update(m.offset, this.tod.night);
     // scroll the world past the bus
     this.poolGroup.position.z = m.offset - this.base;
     for (const s of this.slots) s.mesh.position.z = m.offset - s.k * CH;
@@ -287,9 +311,11 @@ export class WorldRuntime {
     this.road.position.z = -190 + shift;
     this.marks.position.z = -190 + shift;
     this.water.u.uOffset.value = m.offset;
-
-    const f = clamp(m.v / BUS_SPEED, 0, 1.5);
-    this.traffic.update(dt, m.offset, f, this.tod.night);
+    this.noticeT += dt;
+    if (this.noticeT > 0.25) {
+      this.noticeT = 0;
+      this.updatePlace(m);
+    }
 
     // shadows only change when the sun moves
     this.shadowT += dt;
@@ -311,8 +337,71 @@ export class WorldRuntime {
     }
   }
 
+  private near: import("./traffic").Veh[] = [];
+  private sv: SoundVehicle[] = [];
+  private camP = new THREE.Vector3();
+  private camF = new THREE.Vector3();
+  private camU = new THREE.Vector3();
+  private aw = [0, 0, 0, 0, 0];
+
+  /** Feeds the audio engine with the bus state, the listener (passenger's head) and the vehicles around the bus. */
+  feedAudio(dt: number, m: Motion, camera: THREE.Camera) {
+    camera.getWorldPosition(this.camP);
+    camera.getWorldDirection(this.camF);
+    this.camU.set(0, 1, 0).applyQuaternion(camera.quaternion);
+    const tr = this.traffic;
+    tr.nearby(135, this.near);
+    // vehicles are expressed relative to the head, so the listener sits at the origin
+    this.sv.length = 0;
+    for (const v of this.near)
+      this.sv.push({ id: v.id, kind: v.kind, x: v.wx - this.camP.x, y: v.wy - this.camP.y, z: v.wz - this.camP.z, v: v.v, dir: v.dir });
+    envWeights(m.offset, this.aw);
+    const p = journey.get().place;
+    const frame: AudioFrame = {
+      dt,
+      speed: m.v,
+      acc: m.acc,
+      playing: m.playing,
+      jam: m.jam,
+      braking: m.braking,
+      onBridge: onBridgeU(wrapLoop(m.offset), 2),
+      inTown: p.inTown ? 1 : 0,
+      coast: this.aw[4],
+      night: this.tod.night,
+      overtakeHorn: tr.busHorn,
+      cam: { px: 0, py: 0, pz: 0, fx: this.camF.x, fy: this.camF.y, fz: this.camF.z, ux: this.camU.x, uy: this.camU.y, uz: this.camU.z },
+      vehicles: this.sv,
+      horns: tr.horns.map((h) => ({ vid: h.vid, kind: h.kind, dur: h.dur, toots: h.toots })),
+    };
+    tr.busHorn = 0;
+    tr.horns.length = 0;
+    getVehicleAudio().update(frame);
+  }
+
+  /** Detects entering a new town / bridge and publishes the place read-out (HUD, notifications). */
+  private updatePlace(m: Motion) {
+    const u = wrapLoop(m.offset);
+    const p = placeAt(m.offset);
+    const wrapped = this.lastU >= 0 && u < this.lastU - 2000;
+    this.lastU = u;
+    let notice: { kind: "enter" | "bridge" | "restart"; i: number } | null = null;
+    if (wrapped) notice = { kind: "restart", i: 0 };
+    else if (this.lastCur !== -2 && p.cur !== this.lastCur && p.cur >= 0) notice = { kind: "enter", i: p.cur };
+    else if (this.lastCur === -2 && p.cur >= 0) notice = { kind: "enter", i: p.cur };
+    if (!notice && p.bridge !== this.lastBridge && p.bridge >= 0) notice = { kind: "bridge", i: p.bridge };
+    this.lastCur = p.cur;
+    this.lastBridge = p.bridge;
+    journey.place(p, m.jam, notice);
+    const dbg = (typeof window !== "undefined" ? (window as unknown as { __KT_DEBUG?: Record<string, unknown> }).__KT_DEBUG : undefined);
+    if (dbg) {
+      const tr = this.traffic;
+      dbg.state = { u, v: m.v, lat: m.lat, jam: m.jam, gap: m.gap, cur: p.cur, bridge: p.bridge, n: tr.veh.length, kinds: tr.veh.reduce<Record<string, number>>((a, x) => ((a[x.kind] = (a[x.kind] ?? 0) + 1), a), {}), minGap: tr.minGap() };
+    }
+  }
+
   dispose() {
     this.alive = false;
+    this.signs.dispose();
     this.pools.forEach((p) => p.dispose());
     this.geos.forEach((g) => g.dispose());
     this.slots.forEach((s) => s.geo.dispose());
@@ -362,6 +451,9 @@ function WorldInner({ quality, motion, hero, fixedHour }: { quality: Quality; mo
       }, 60);
     };
   }, [rt, scene]);
-  useFrame((_, dt) => rt.update(dt, motion.current));
+  useFrame((state, dt) => {
+    rt.update(dt, motion.current);
+    if (!hero) rt.feedAudio(Math.min(dt, 0.08), motion.current, state.camera);
+  });
   return <primitive object={rt.root} />;
 }

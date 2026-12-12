@@ -3,6 +3,7 @@
 import { dynamic, Link, useRouter } from "@/lib/nav";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { JourneyAudio } from "@/lib/audio";
+import { getVehicleAudio, useAudioUi } from "@/lib/vehicleAudio";
 import { buildLayout, DEFAULT_CONFIG, type Gender, type SeatStatus } from "@/lib/layout";
 import { useSeats } from "@/lib/useSeats";
 import { hasWebGL } from "@/lib/webgl";
@@ -12,7 +13,6 @@ import { Loader } from "./Loader";
 import { Legend, SeatMap2D } from "./SeatMap2D";
 import { ViewMenu } from "./ViewMenu";
 import type { PresetName, ViewName } from "./three/CameraRig";
-import { MODES } from "./three/scenery";
 
 const BusCanvas = dynamic(() => import("./three/BusCanvas"), { ssr: false });
 
@@ -56,7 +56,7 @@ export function BookingExperience() {
   const [view, setView] = useState<{ name: ViewName; n: number }>({ name: "front", n: 0 });
   const [preset, setPreset] = useState<{ name: PresetName; n: number }>({ name: "default", n: 0 });
   const [ghost, setGhost] = useState(true);
-  const [muted, setMuted] = useState(false);
+  const muted = useAudioUi().muted;
   const [toast, setToast] = useState<{ msg: string; tone: "info" | "error" } | null>(null);
   const [booking, setBooking] = useState(false);
   const audio = useRef<JourneyAudio | null>(null);
@@ -142,8 +142,6 @@ export function BookingExperience() {
     setView((v) => ({ name: "front", n: v.n + 1 }));
     // The bus is already moving on its own; entering a seat (a user gesture) just adds the ambient journey sound.
     audio.current?.start();
-    audio.current?.setMuted(muted);
-    audio.current?.setIntensity(MODES[SCENERY].speed / 26);
     audio.current?.setPlaying(true);
   };
   const exitSeat = () => {
@@ -151,9 +149,7 @@ export function BookingExperience() {
     audio.current?.setPlaying(false);
   };
   const toggleMute = () => {
-    const m = !muted;
-    setMuted(m);
-    audio.current?.setMuted(m);
+    getVehicleAudio().toggleMute();
   };
 
   const total = data?.stats.total ?? 0;

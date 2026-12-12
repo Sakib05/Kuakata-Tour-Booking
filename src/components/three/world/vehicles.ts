@@ -1,17 +1,11 @@
 import * as THREE from "three";
-import { BUS_SPEED, LANE_X } from "./config";
-import { lerp, mulberry32 } from "./math";
 import { merge, type Part } from "./geometry";
 
-/**
- * Surrounding traffic: extruded (bevelled, so rounded) car / SUV / truck / coach models, instanced per kind, with
- * spinning wheels and lane-locked movement. Each lane has ONE speed, so vehicles in the same lane never catch up with
- * each other, and no lane the bus drives in is ever used -> traffic cannot collide with the player's bus.
- */
+/** Vehicle models: extruded (bevelled, so rounded) car / SUV / truck / coach / motorcycle / CNG auto-rickshaw. The behaviour lives in traffic.ts. */
 
-type VKind = "sedan" | "suv" | "truck" | "coach";
+export type VKind = "sedan" | "suv" | "truck" | "coach" | "bike" | "cng";
 
-interface Spec {
+export interface Spec {
   body: THREE.BufferGeometry;
   trim: THREE.BufferGeometry;
   lamps: THREE.BufferGeometry;
@@ -51,7 +45,7 @@ function wheelGeo(r: number, w: number) {
   return merge([{ g: tire, c: "#141416" }, { g: hub, c: "#9aa0a6" }, { g: bolt, c: "#3c3f44" }]);
 }
 
-function build(kind: VKind): Spec {
+export function build(kind: VKind): Spec {
   switch (kind) {
     case "sedan": {
       const body = merge([
@@ -108,6 +102,28 @@ function build(kind: VKind): Spec {
       const x = 1.0;
       return { body, trim, lamps, wheel: wheelGeo(0.52, 0.3), wheels: [[-x, 0.52, -3.2], [x, 0.52, -3.2], [-x, 0.52, 2.0], [x, 0.52, 2.0], [-x, 0.52, 3.3], [x, 0.52, 3.3]], r: 0.52, len: 8.6, wid: 2.5, colors: ["#d4452f", "#2c6fb0", "#e9c46a", "#3f9d6a", "#d9d9d4", "#e08a2c"] };
     }
+    case "bike": {
+      const body = merge([{ g: extrude([[-0.95, 0.5], [-0.95, 0.78], [-0.45, 0.95], [0.35, 1.02], [0.95, 0.72], [0.95, 0.5]], 0.3, 0.05) }]);
+      const trim = merge([
+        vb(0, 0.98, 0.25, 0.42, 0.62, 0.32, "#2b3340"),
+        vb(-0.16, 0.55, 0.0, 0.14, 0.5, 0.4, "#1e2229"),
+        vb(0.16, 0.55, 0.0, 0.14, 0.5, 0.4, "#1e2229"),
+        vb(0, 1.6, 0.1, 0.24, 0.26, 0.26, "#d9a47e"),
+        vb(0, 1.7, 0.1, 0.3, 0.14, 0.32, "#c93a2a"),
+        vb(0, 0.95, -0.9, 0.08, 0.5, 0.1, "#2a2d32"),
+      ]);
+      const lamps = merge([vb(0, 0.95, -1.0, 0.18, 0.16, 0.06, "#fff6d8"), vb(0, 0.82, 0.98, 0.16, 0.1, 0.05, "#ff2a1c")]);
+      return { body, trim, lamps, wheel: wheelGeo(0.31, 0.12), wheels: [[0, 0.31, -0.98], [0, 0.31, 0.98]], r: 0.31, len: 2.1, wid: 0.7, colors: ["#b32424", "#1f4d8f", "#222428", "#d8d8d4", "#2a7a4a"] };
+    }
+    case "cng": {
+      const body = merge([{ g: extrude([[-1.45, 0.45], [-1.45, 1.0], [-1.0, 1.45], [-0.5, 1.62], [1.25, 1.62], [1.45, 1.0], [1.45, 0.4]], 1.3, 0.06) }]);
+      const trim = merge([
+        { g: extrude([[-1.15, 1.02], [-0.75, 1.42], [1.15, 1.42], [1.3, 1.0]], 1.34, 0.03), c: "#1b2633" },
+        vb(0, 0.28, 0.2, 1.1, 0.2, 2.6, "#18181b"),
+      ]);
+      const lamps = merge([vb(0, 0.8, -1.47, 0.3, 0.16, 0.06, "#fff6d8"), vb(-0.5, 0.75, 1.47, 0.2, 0.14, 0.05, "#ff2a1c"), vb(0.5, 0.75, 1.47, 0.2, 0.14, 0.05, "#ff2a1c")]);
+      return { body, trim, lamps, wheel: wheelGeo(0.28, 0.14), wheels: [[0, 0.28, -1.0], [-0.62, 0.28, 0.95], [0.62, 0.28, 0.95]], r: 0.28, len: 3.0, wid: 1.4, colors: ["#2f8f4e", "#2d6fb0", "#2f8f4e", "#d8a21e"] };
+    }
     default: {
       const body = merge([
         { g: extrude([[-5.5, 0.55], [-5.5, 3.3], [-5.2, 3.5], [4.8, 3.5], [5.5, 3.1], [5.5, 0.6], [5.0, 0.5]], 2.5, 0.09) },
@@ -128,180 +144,3 @@ function build(kind: VKind): Spec {
   }
 }
 
-interface Lane {
-  x: number;
-  dir: 1 | -1;
-  speed: number;
-  gap: [number, number];
-  share: number;
-}
-
-const LANES: Lane[] = [
-  { x: LANE_X.pass, dir: 1, speed: BUS_SPEED + 7, gap: [55, 120], share: 0.34 },
-  { x: LANE_X.onc1, dir: -1, speed: 17, gap: [45, 110], share: 0.3 },
-  { x: LANE_X.onc2, dir: -1, speed: 25, gap: [60, 140], share: 0.36 },
-];
-
-interface Veh {
-  kind: VKind;
-  idx: number;
-  lane: number;
-  j: number;
-  spin: number;
-  color: THREE.Color;
-}
-
-const KINDS: VKind[] = ["sedan", "suv", "truck", "coach"];
-
-export class TrafficSystem {
-  readonly root = new THREE.Group();
-  private specs = new Map<VKind, Spec>();
-  private meshes = new Map<VKind, { body: THREE.InstancedMesh; trim: THREE.InstancedMesh; lamps: THREE.InstancedMesh; wheels: THREE.InstancedMesh; veh: Veh[] }>();
-  private lanes: Veh[][] = [[], [], []];
-  private shadows: THREE.InstancedMesh;
-  private all: Veh[] = [];
-  private rnd = mulberry32(4242);
-  private bodyMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.3, metalness: 0.55 });
-  private trimMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.12, metalness: 0.5 });
-  private lampMat = new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false });
-  private wheelMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8, metalness: 0.2 });
-  private shadowGeo: THREE.BufferGeometry;
-  private tmpA = new THREE.Matrix4();
-  private tmpB = new THREE.Matrix4();
-  private tmpC = new THREE.Matrix4();
-  private tmpD = new THREE.Matrix4();
-  private col = new THREE.Color();
-
-  constructor(count: number, shadowMat: THREE.Material, offset: number) {
-    const R = this.rnd;
-    // vehicle -> kind assignment
-    const per = LANES.map((l) => Math.max(1, Math.round(count * l.share)));
-    const kindOf = () => {
-      const r = R();
-      return r < 0.4 ? "sedan" : r < 0.62 ? "suv" : r < 0.84 ? "truck" : "coach";
-    };
-    const veh: Veh[] = [];
-    LANES.forEach((lane, li) => {
-      const span = 620;
-      const n = per[li];
-      for (let i = 0; i < n; i++) {
-        const kind = kindOf() as VKind;
-        const v: Veh = { kind, idx: 0, lane: li, j: offset - 140 + (i + 0.2 + R() * 0.6) * (span / n), spin: 0, color: new THREE.Color() };
-        veh.push(v);
-        this.lanes[li].push(v);
-      }
-    });
-    // one instanced mesh set per kind
-    for (const kind of KINDS) {
-      const spec = build(kind);
-      this.specs.set(kind, spec);
-      const list = veh.filter((v) => v.kind === kind);
-      list.forEach((v, i) => {
-        v.idx = i;
-        const pal = spec.colors;
-        v.color.set(pal[Math.floor(R() * pal.length)]);
-      });
-      const n = Math.max(1, list.length);
-      const mk = (g: THREE.BufferGeometry, m: THREE.Material, c: number) => {
-        const im = new THREE.InstancedMesh(g, m, c);
-        im.frustumCulled = false;
-        im.count = 0;
-        this.root.add(im);
-        return im;
-      };
-      const body = mk(spec.body, this.bodyMat, n);
-      body.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(n * 3), 3);
-      this.meshes.set(kind, {
-        body,
-        trim: mk(spec.trim, this.trimMat, n),
-        lamps: mk(spec.lamps, this.lampMat, n),
-        wheels: mk(spec.wheel, this.wheelMat, n * spec.wheels.length),
-        veh: list,
-      });
-    }
-    this.all = veh;
-    this.shadowGeo = new THREE.PlaneGeometry(1, 1);
-    this.shadowGeo.rotateX(-Math.PI / 2);
-    this.shadows = new THREE.InstancedMesh(this.shadowGeo, shadowMat, Math.max(1, veh.length));
-    this.shadows.frustumCulled = false;
-    this.root.add(this.shadows);
-  }
-
-  update(dt: number, offset: number, f: number, night: number) {
-    const R = this.rnd;
-    // advance
-    for (const v of this.all) {
-      const lane = LANES[v.lane];
-      v.j += lane.dir * lane.speed * f * dt;
-      v.spin -= (lane.speed * f * dt) / this.specs.get(v.kind)!.r;
-    }
-    // recycle (per lane, keeping spacing)
-    LANES.forEach((lane, li) => {
-      const vs = this.lanes[li];
-      for (const v of vs) {
-        if (lane.dir === 1 && v.j > offset + 480) {
-          let minJ = Infinity;
-          for (const o of vs) if (o !== v) minJ = Math.min(minJ, o.j);
-          v.j = Math.min(minJ - lerp(lane.gap[0], lane.gap[1], R()), offset - 150);
-          this.recolor(v);
-        } else if (lane.dir === -1 && v.j < offset - 150) {
-          let maxJ = -Infinity;
-          for (const o of vs) if (o !== v) maxJ = Math.max(maxJ, o.j);
-          v.j = Math.max(maxJ + lerp(lane.gap[0], lane.gap[1], R()), offset + 440);
-          this.recolor(v);
-        }
-      }
-    });
-    // write instances
-    let si = 0;
-    for (const kind of KINDS) {
-      const set = this.meshes.get(kind)!;
-      const spec = this.specs.get(kind)!;
-      set.veh.forEach((v, i) => {
-        const lane = LANES[v.lane];
-        const z = offset - v.j;
-        this.tmpA.makeRotationY(lane.dir === 1 ? 0 : Math.PI).setPosition(lane.x, 0, z);
-        set.body.setMatrixAt(i, this.tmpA);
-        set.trim.setMatrixAt(i, this.tmpA);
-        set.lamps.setMatrixAt(i, this.tmpA);
-        set.body.setColorAt(i, v.color);
-        this.tmpC.makeRotationX(v.spin);
-        spec.wheels.forEach((w, wi) => {
-          this.tmpB.makeTranslation(w[0], w[1], w[2]).multiply(this.tmpC);
-          this.tmpD.multiplyMatrices(this.tmpA, this.tmpB);
-          set.wheels.setMatrixAt(i * spec.wheels.length + wi, this.tmpD);
-        });
-        this.tmpB.makeScale(spec.wid + 1.0, 1, spec.len + 1.2).setPosition(lane.x, 0.07, z);
-        this.shadows.setMatrixAt(si++, this.tmpB);
-      });
-      const n = set.veh.length;
-      set.body.count = set.trim.count = set.lamps.count = n;
-      set.wheels.count = n * spec.wheels.length;
-      for (const m of [set.body, set.trim, set.lamps, set.wheels]) {
-        m.instanceMatrix.needsUpdate = true;
-        m.visible = n > 0;
-      }
-      if (set.body.instanceColor) set.body.instanceColor.needsUpdate = true;
-    }
-    this.shadows.count = si;
-    this.shadows.instanceMatrix.needsUpdate = true;
-    this.lampMat.color.setScalar(lerp(0.65, 2.1, night));
-  }
-
-  private recolor(v: Veh) {
-    const pal = this.specs.get(v.kind)!.colors;
-    this.col.set(pal[Math.floor(this.rnd() * pal.length)]);
-    v.color.copy(this.col);
-  }
-
-  dispose() {
-    this.specs.forEach((s) => {
-      s.body.dispose();
-      s.trim.dispose();
-      s.lamps.dispose();
-      s.wheel.dispose();
-    });
-    this.shadowGeo.dispose();
-    [this.bodyMat, this.trimMat, this.lampMat, this.wheelMat].forEach((m) => m.dispose());
-  }
-}
