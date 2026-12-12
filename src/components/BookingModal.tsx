@@ -108,7 +108,7 @@ export function BookingModal({
       lock.current = false;
       setPhase("form");
       if (r.ok) {
-        setFormError("The server sent an unexpected answer. Please check Find Your Ticket on the home page before trying again.");
+        setFormError("The server sent an unexpected answer. Please check Retrieve Your Ticket on the home page before trying again.");
         return;
       }
       if (j.fields) setErrors(j.fields);
@@ -121,7 +121,7 @@ export function BookingModal({
       setPhase("form");
       setFormError(
         (err as { name?: string })?.name === "AbortError"
-          ? "The server took too long to answer. Before trying again, check Find Your Ticket on the home page in case the booking went through."
+          ? "The server took too long to answer. Before trying again, check Retrieve Your Ticket on the home page in case the booking went through."
           : "Network problem. Please check your connection and try again.",
       );
     } finally {

@@ -1,44 +1,41 @@
 import { ticketLookupSchema } from "@/lib/validation";
 import { ApiError, assertSameOrigin, readJson, run } from "@/server/http";
 import { clientIp, rateAllowed, rateFail, rateRetryAfter } from "@/server/security";
-import { findTickets } from "@/server/store";
+import { findTicket } from "@/server/store";
 
 export const dynamic = "force-dynamic";
 
 // Brute-force protection. Only lookups that find NOTHING count against a limit, so a passenger who finds their ticket is never blocked.
 const WINDOW = 15 * 60 * 1000;
-const MAX_MISSES_PER_IP = 8; // per client address
-const MAX_MISSES_PER_TARGET = 10; // per phone number / ticket ID / passenger name, from any address (stops distributed guessing)
-const MAX_MISSES_GLOBAL = 400; // all clients together
+const MAX_ATTEMPTS_PER_IP = 8; // invalid or unknown Ticket IDs per client address
+const MAX_MISSES_GLOBAL = 400; // all clients together (stops distributed guessing)
 
 /**
- * POST /api/tickets/lookup  { method: "code" | "phone" | "name", ... }
- * Returns the ticket(s) of the passenger who can prove the booking details, otherwise a deliberately uniform "not found".
+ * POST /api/tickets/lookup  { ticketId: "KT26-XXXXXX" }
+ * Returns the single ticket that owns this exact, unguessable Ticket ID. Everything else answers with a uniform "not found".
+ * The response contains only what is printed on the ticket (no database ids, no full phone number, no admin data).
  */
 export async function POST(req: Request) {
   return run(async () => {
     assertSameOrigin(req);
     const ip = `lookup:ip:${clientIp(req)}`;
-    if (!rateAllowed(ip, MAX_MISSES_PER_IP)) throw tooMany(ip);
+    if (!rateAllowed(ip, MAX_ATTEMPTS_PER_IP)) throw tooMany(ip);
     if (!rateAllowed("lookup:global", MAX_MISSES_GLOBAL)) throw tooMany("lookup:global");
 
-    const input = ticketLookupSchema.parse(await readJson(req));
-    const target =
-      input.method === "code"
-        ? `lookup:code:${input.code.replace(/\s+/g, "").toUpperCase()}`
-        : input.method === "phone"
-          ? `lookup:phone:${input.phone.replace(/\D/g, "").slice(-10)}`
-          : `lookup:name:${input.name.replace(/\s+/g, " ").toLowerCase()}`;
-    if (!rateAllowed(target, MAX_MISSES_PER_TARGET)) throw tooMany(target);
-
-    const tickets = await findTickets(input);
-    if (!tickets.length) {
+    const parsed = ticketLookupSchema.safeParse(await readJson(req));
+    if (!parsed.success) {
+      // A malformed ID is still a guess: count it so the endpoint cannot be used for free probing.
       rateFail(ip, WINDOW);
-      rateFail(target, WINDOW);
-      rateFail("lookup:global", WINDOW * 4);
-      throw new ApiError(404, "not_found", "We could not find a booking that matches those details.");
+      throw new ApiError(400, "validation", parsed.error.issues[0]?.message ?? "Enter your Ticket ID.");
     }
-    return { body: { tickets } };
+
+    const ticket = await findTicket(parsed.data);
+    if (!ticket) {
+      rateFail(ip, WINDOW);
+      rateFail("lookup:global", WINDOW * 4);
+      throw new ApiError(404, "not_found", "No ticket was found for that Ticket ID. Check the ID printed on your ticket and try again.");
+    }
+    return { body: { ticket } };
   });
 }
 

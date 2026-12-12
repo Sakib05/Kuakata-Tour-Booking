@@ -61,6 +61,8 @@ export interface Veh {
   bornFast: boolean;
   /** seconds this vehicle has been held up by a slower leader; the longer it waits, the smaller the gap it accepts when pulling out */
   wait?: number;
+  /** seconds this vehicle has been (almost) standing still; used by the stall watchdog */
+  stall?: number;
 }
 
 interface KindSet {
@@ -318,14 +320,14 @@ export class TrafficSystem {
    */
   private zoneFactor(s: number, id: number, jamBias: number) {
     const z = trafficAt(s);
-    let f = 1 - 0.42 * z.jam * jamBias;
+    let f = 1 - 0.38 * z.jam * jamBias;
     if (z.jam > 0.6) {
       // gentle stop-and-go waves that travel backwards through the queue (never a full stop: the trough keeps ~65 % of the zone speed)
       const wave = Math.sin(2 * Math.PI * (s / 140 - this.S.time / 22) + (id % 5) * 0.15);
-      const m = 0.65 + 0.35 * sstep(-0.35, 0.45, wave);
+      const m = 0.72 + 0.28 * sstep(-0.35, 0.45, wave);
       f *= lerp(1, m, clamp((z.jam - 0.6) / 0.4, 0, 1));
     }
-    return Math.max(0.3, f);
+    return Math.max(0.34, f);
   }
 
   /** `amax` = free-road acceleration, `aBrake` = the "comfortable" braking authority used by the interaction term. */
@@ -335,7 +337,7 @@ export class TrafficSystem {
     if (lead) {
       const s0 = 2.2 + jam * 0.6;
       const dv = v - lead.v;
-      const sStar = s0 + Math.max(0, v * 1.25 + (v * dv) / (2 * Math.sqrt(aBrake * b)));
+      const sStar = s0 + Math.max(0, v * 1.2 + (v * dv) / (2 * Math.sqrt(aBrake * b)));
       a -= aBrake * Math.pow(sStar / Math.max(0.3, gap), 2);
     }
     return clamp(a, -9, amax);
@@ -430,11 +432,11 @@ export class TrafficSystem {
         // Overtake whenever a slower vehicle holds the bus up, in congestion as well - but only when it actually pays off:
         // the passing lane must be free of vehicles that would box the bus in, and must not be queued behind a vehicle as slow as the leader.
         const adj = this.leader(bus, 1, bus, true);
-        const held = !!ld.w && ld.gap < 75 && ld.w.v < free * 0.88;
+        const held = !!ld.w && ld.gap < 90 && ld.w.v < free * 0.88;
         bus.wait = held ? (bus.wait ?? 0) + 0.6 : 0; // evaluated roughly every busCd (0.6 s) while held up
-        const pat = clamp(((bus.wait ?? 0) - 5) / 15, 0, 1);
+        const pat = clamp(((bus.wait ?? 0) - 3) / 8, 0, 1);
         const pays = !adj.w || adj.gap > 45 || adj.w.v > (ld.w ? ld.w.v : 0) + 3;
-        if (ld.w && ld.gap < 75 && ld.w.v < free * 0.88 && ld.w.v > 1.5 && pays && this.laneFree(bus, 1, bus, true, 12, 12, pat)) {
+        if (ld.w && ld.gap < 90 && ld.w.v < free * 0.88 && ld.w.v > 1.5 && pays && this.laneFree(bus, 1, bus, true, 12, 12, pat)) {
           this.S.latFrom = this.S.lat;
           this.S.latTarget = LANE_XS[1];
           this.S.latT = 0;
@@ -465,12 +467,16 @@ export class TrafficSystem {
       const ld = this.leader(v, L, bus, false);
       const held = !!ld.w && ld.w.v < v0e - 1.6 && ld.gap < 30 + v.v;
       v.wait = held ? (v.wait ?? 0) + dt : Math.max(0, (v.wait ?? 0) - 2 * dt);
-      const pat = clamp(((v.wait ?? 0) - 5) / 15, 0, 1);
+      const pat = clamp(((v.wait ?? 0) - 3) / 8, 0, 1);
       let aa = this.idm(v.v, v0e, v.amax, z.jam, ld.w, ld.gap);
       if (v.chg) {
         const ld2 = this.leader(v, v.chg.from, bus, false);
         if (ld2.w && ld2.gap < ld.gap) aa = Math.min(aa, this.idm(v.v, v0e, v.amax, z.jam, ld2.w, ld2.gap));
       }
+      // Stall watchdog (deadlock safety net): a vehicle that has been standing for a long time although the road ahead is open
+      // is given a firm push so queues can never freeze permanently. Normal IDM behaviour never needs this.
+      v.stall = v.v < 0.4 ? (v.stall ?? 0) + dt : 0;
+      if (v.stall > 6 && (!ld.w || ld.gap > 3.5 + (ld.w.v < 0.4 ? 1.5 : 0))) aa = Math.max(aa, Math.min(v.amax, 1.6));
       v.v = Math.max(0, v.v + aa * dts);
       v.s += v.dir * v.v * dt;
       v.spin -= (v.v * dt) / this.specs.get(v.kind)!.r;
@@ -538,7 +544,8 @@ export class TrafficSystem {
     // recycle / spawn
     const cull = (v: Veh) => {
       const d = (v.s - m.offset) * 1;
-      if (v.dir === 1) return d > 600 || d < -230;
+      // a vehicle that has stood still for 30 s far from the bus is simply recycled (never happens in normal flow)
+      if ((v.stall ?? 0) > 30 && Math.abs(d) > 60) return true;
       return d > 600 || d < -230;
     };
     for (let i = this.S.veh.length - 1; i >= 0; i--) if (cull(this.S.veh[i])) this.S.veh.splice(i, 1);
@@ -693,6 +700,13 @@ export class TrafficSystem {
         best = Math.min(best, d - (a.len + b.len) / 2);
       }
     return Math.round(best * 10) / 10;
+  }
+
+  /** QA: longest time (s) any vehicle has currently been standing still. */
+  maxStall() {
+    let w = 0;
+    for (const v of this.S.veh) w = Math.max(w, v.stall ?? 0);
+    return w;
   }
 
   /** Vehicles close to the bus (for positional audio). */

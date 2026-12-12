@@ -107,11 +107,11 @@ export function LandingClient({ initial }: { initial: SeatsPayload | null }) {
 
         <div className="pointer-events-none flex flex-1 flex-col items-center justify-center px-4 pb-10 pt-8 sm:px-8">
           <div className="rise w-full max-w-3xl text-center">
-            <p className="mb-3 text-[11px] font-semibold uppercase tracking-[0.24em] text-gold-soft">Existing bookings &middot; {TOUR_NAME}</p>
+            <p className="mb-3 text-[11px] font-semibold uppercase tracking-[0.24em] text-gold-soft">Ticket retrieval &middot; {TOUR_NAME}</p>
             <h1 className="font-display text-[2.1rem] font-medium leading-[1.08] tracking-tight text-white sm:text-5xl">
-              Find Your <span className="text-gold">Ticket</span>
+              Retrieve Your <span className="text-gold">Ticket</span>
             </h1>
-            <p className="mx-auto mb-7 mt-3 max-w-md text-[15px] leading-relaxed text-slate-300">Already booked? Retrieve your ticket using your booking information.</p>
+            <p className="mx-auto mb-7 mt-3 max-w-md text-[15px] leading-relaxed text-slate-300">Already booked? Enter your Ticket ID to view and download your ticket again.</p>
             <TicketFinder />
           </div>
         </div>

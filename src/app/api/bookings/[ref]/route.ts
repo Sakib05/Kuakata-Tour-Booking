@@ -1,4 +1,5 @@
 import { ApiError, run } from "@/server/http";
+import { TICKET_ID_RE } from "@/lib/validation";
 import { clientIp, rateAllowed, rateFail } from "@/server/security";
 import { getTicket } from "@/server/store";
 
@@ -14,7 +15,7 @@ export async function GET(req: Request, ctx: { params: Promise<{ ref: string }> 
     if (!rateAllowed(key, MAX_MISSES)) throw new ApiError(429, "rate_limited", "Too many unsuccessful attempts. Please wait a few minutes and try again.");
     const ref = decodeURIComponent((await ctx.params).ref).toUpperCase();
     try {
-      if (!/^KT26-[A-Z0-9]{6}$/.test(ref)) throw new ApiError(404, "not_found", "Ticket not found.");
+      if (!TICKET_ID_RE.test(ref)) throw new ApiError(404, "not_found", "Ticket not found.");
       return { body: { ticket: await getTicket(ref) } };
     } catch (e) {
       if (e instanceof ApiError && e.code === "not_found") rateFail(key, WINDOW);

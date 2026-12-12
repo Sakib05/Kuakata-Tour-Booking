@@ -30,6 +30,7 @@ interface Result {
   recover: number;
   minGap: number;
   overlaps: number;
+  maxStall: number;
 }
 
 async function main() {
@@ -50,7 +51,7 @@ async function main() {
     m.v = cruise * 0.9;
     const bend = createBend();
     const dt = 1 / 30;
-    let sum = 0, n = 0, stuck = 0, longest = 0, cur = 0, idle = 0, minGap = 999, overlaps = 0;
+    let sum = 0, n = 0, stuck = 0, longest = 0, cur = 0, idle = 0, minGap = 999, overlaps = 0, maxStall = 0;
     let clearedAt = -1, recovered = -1;
     for (let t = 0; t < seconds; t += dt) {
       fillBend(bend, m.offset, tr.lat, tr.yaw);
@@ -60,6 +61,7 @@ async function main() {
       const mg = tr.minGap();
       minGap = Math.min(minGap, mg);
       if (mg < 0) overlaps++;
+      maxStall = Math.max(maxStall, tr.maxStall());
       if (t < 8) continue;
       const kmh = m.v * 3.6;
       sum += kmh;
@@ -73,7 +75,7 @@ async function main() {
       if (clearAfter !== undefined && clearedAt < 0 && m.offset > clearAfter && trafficAt(m.offset).jam < 0.05) clearedAt = t;
       if (clearedAt >= 0 && recovered < 0 && m.v >= 0.9 * cruise) recovered = t - clearedAt;
     }
-    return { avg: n ? sum / n : 0, stuck, longest, idle, recover: recovered, minGap, overlaps };
+    return { avg: n ? sum / n : 0, stuck, longest, idle, recover: recovered, minGap, overlaps, maxStall };
   }
 
   const SEEDS = [1, 2, 3, 4, 5, 6];
@@ -83,7 +85,7 @@ async function main() {
     const max = (g: (r: Result) => number) => Math.max(...rs.map(g));
     const rec = rs.filter((r) => r.recover >= 0);
     console.log(
-      `${name.padEnd(24)} avg ${f(mean((r) => r.avg), 0).padStart(3)} km/h | stuck ${f(mean((r) => r.stuck)).padStart(5)}s | longest<5 ${f(max((r) => r.longest)).padStart(5)}s | idle-w-gap ${f(mean((r) => r.idle)).padStart(5)}s | recover ${rec.length ? f(rec.reduce((a, r) => a + r.recover, 0) / rec.length) + "s" : "n/a"} | minGap ${f(Math.min(...rs.map((r) => r.minGap)))} m, overlaps ${rs.reduce((a, r) => a + r.overlaps, 0)}`,
+      `${name.padEnd(24)} avg ${f(mean((r) => r.avg), 0).padStart(3)} km/h | stuck ${f(mean((r) => r.stuck)).padStart(5)}s | longest<5 ${f(max((r) => r.longest)).padStart(5)}s | idle-w-gap ${f(mean((r) => r.idle)).padStart(5)}s | recover ${rec.length ? f(rec.reduce((a, r) => a + r.recover, 0) / rec.length) + "s" : "n/a"} | minGap ${f(Math.min(...rs.map((r) => r.minGap)))} m, overlaps ${rs.reduce((a, r) => a + r.overlaps, 0)} | longest vehicle stall ${f(max((r) => r.maxStall))}s`,
     );
   }
 

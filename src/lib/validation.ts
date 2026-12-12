@@ -48,47 +48,31 @@ export function isRealDate(s: string): boolean {
 }
 
 /**
- * Homepage "Find your ticket" retrieval. Three ways in, but passenger details are never enough on their own:
- *  - code:  a ticket ID (KT26-XXXXXX) or booking code (KUAKATA-XXXXXX). Both are unguessable secrets issued to the passenger.
- *  - phone: phone number AND the passenger name as booked.
- *  - name:  passenger name AND (phone number OR seat number) of the same booking.
+ * Homepage "Retrieve Your Ticket". The ONLY accepted credential is the Ticket ID printed on the ticket (KT26-XXXXXX, six random
+ * characters drawn with crypto.randomInt from a 32-character alphabet, i.e. about 1.07 billion combinations - never sequential).
+ * Passenger names, phone numbers and booking codes are deliberately not accepted.
  */
-const nameField = z
-  .string({ message: "Enter the passenger name" })
-  .transform(clean)
-  .pipe(z.string().min(2, "Enter the full passenger name").max(80, "Name is too long"));
-const phoneField = z
-  .string({ message: "Enter the phone number" })
-  .trim()
-  .max(24, "Enter a valid phone number")
-  .refine((s) => /^\+?[0-9][0-9\s-]{6,20}$/.test(s) && phoneKey(s) !== null, "Enter a valid phone number");
+export const TICKET_ID_RE = /^KT26-[A-HJ-NP-Z2-9]{6}$/;
 
-/** Canonical comparison key of a Bangladeshi / international phone number: its last 10 digits (needs at least 10 digits). */
-export function phoneKey(input: string): string | null {
-  const d = input.replace(/\D/g, "");
-  return d.length >= 10 && d.length <= 15 ? d.slice(-10) : null;
+/** Canonical Ticket ID of whatever was typed (case, spaces and a missing hyphen are forgiven), or null when it can never be valid. */
+export function normalizeTicketId(input: string): string | null {
+  const c = input.replace(/[\s-]+/g, "").toUpperCase();
+  const id = /^KT26[A-Z0-9]{6}$/.test(c) ? `KT26-${c.slice(4)}` : null;
+  return id && TICKET_ID_RE.test(id) ? id : null;
 }
 
-export const ticketLookupSchema = z.discriminatedUnion("method", [
-  z.object({
-    method: z.literal("code"),
-    code: z
-      .string({ message: "Enter your ticket ID or booking code" })
-      .trim()
-      .min(1, "Enter your ticket ID or booking code")
-      .max(40, "That ticket ID or booking code is not valid"),
-  }),
-  z.object({ method: z.literal("phone"), phone: phoneField, name: nameField }),
-  z.object({
-    method: z.literal("name"),
-    name: nameField,
-    verify: z
-      .string({ message: "Enter your phone number or seat number" })
-      .trim()
-      .min(1, "Enter your phone number or seat number")
-      .max(24, "Enter a valid phone number or seat number"),
-  }),
-]);
+export const ticketLookupSchema = z.object({
+  ticketId: z
+    .string({ message: "Enter your Ticket ID" })
+    .trim()
+    .min(1, "Enter your Ticket ID")
+    .max(24, "That Ticket ID is not valid")
+    .transform((s, ctx) => {
+      const id = normalizeTicketId(s);
+      if (!id) ctx.addIssue({ code: "custom", message: "That Ticket ID is not valid. It looks like KT26-AB12CD." });
+      return id ?? "";
+    }),
+});
 export type TicketLookupInput = z.infer<typeof ticketLookupSchema>;
 
 export const configSchema = z
