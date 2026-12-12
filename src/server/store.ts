@@ -3,9 +3,8 @@ import { randomInt } from "node:crypto";
 import { db } from "@/db";
 import { bookingCodes, bookings, busConfig } from "@/db/schema";
 import { buildLayout, DEFAULT_CONFIG, type BusConfig, type Gender } from "@/lib/layout";
-import { ROUTE_STOPS } from "@/lib/stops";
-import type { SeatsPayload, TicketData } from "@/lib/types";
-import type { AdminBookingInput, TicketLookupInput } from "@/lib/validation";
+import type { SeatsPayload } from "@/lib/types";
+import type { AdminBookingInput } from "@/lib/validation";
 import { ApiError, pgErrorCode } from "./http";
 import { codeHint, generateCode, hashCode, maskCode, normalizeCode } from "./security";
 
@@ -48,37 +47,17 @@ export async function publicSeats(): Promise<SeatsPayload> {
   };
 }
 
-/* --------------------------------- tickets --------------------------------- */
-
-const SHOWN_STOPS = { from: ROUTE_STOPS[0]?.name ?? "Satkhira", to: ROUTE_STOPS[ROUTE_STOPS.length - 1]?.name ?? "Kuakata" };
-
-/** 01712345678 -> 017••••••78: enough for the passenger to recognise it, useless to anybody else. */
-export function maskPhone(phone: string | null): string | null {
-  if (!phone) return null;
-  const digits = phone.replace(/\D/g, "");
-  if (digits.length < 7) return "••••";
-  const lead = phone.trim().startsWith("+") ? "+" : "";
-  return `${lead}${digits.slice(0, 3)}${"•".repeat(digits.length - 5)}${digits.slice(-2)}`;
-}
-
-/** Builds the printable ticket of already-loaded booking rows (one query for the masked booking codes, one for the config). */
-export async function ticketsFromRows(rows: BookingRow[]): Promise<TicketData[]> {
-  if (!rows.length) return [];
+export async function getTicket(reference: string) {
+  const rows = await db.select().from(bookings).where(eq(bookings.reference, reference)).limit(1);
+  const t = rows[0];
+  if (!t) throw new ApiError(404, "not_found", "Ticket not found.");
   const config = await getConfig();
-  const seats = buildLayout(config).seats;
-  const ids = rows.map((r) => r.bookingCodeId).filter((x): x is number => x !== null);
-  const hints = new Map<number, string>();
-  if (ids.length) {
-    const hs = await db.select({ id: bookingCodes.id, hint: bookingCodes.codeHint }).from(bookingCodes).where(inArray(bookingCodes.id, ids));
-    for (const h of hs) hints.set(h.id, h.hint);
-  }
-  return rows.map((t) => ({
+  const seat = buildLayout(config).seats.find((s) => s.label === t.seatLabel);
+  return {
     reference: t.reference,
-    bookingCode: t.bookingCodeId !== null && hints.has(t.bookingCodeId) ? maskCode(hints.get(t.bookingCodeId)!) : null,
     seatLabel: t.seatLabel,
-    seatDescription: seats.find((s) => s.label === t.seatLabel)?.description ?? "",
+    seatDescription: seat?.description ?? "",
     passengerName: t.passengerName,
-    phone: maskPhone(t.phone),
     gender: t.gender as Gender,
     status: t.bookingStatus,
     bookedAt: t.createdAt.toISOString(),
@@ -86,25 +65,7 @@ export async function ticketsFromRows(rows: BookingRow[]): Promise<TicketData[]>
     busNumber: config.busNumber,
     busType: config.busType,
     departure: config.departure,
-    departureDate: config.departureDate ?? null,
-    from: SHOWN_STOPS.from,
-    to: SHOWN_STOPS.to,
-  }));
-}
-
-export async function getTicket(reference: string): Promise<TicketData> {
-  const rows = await db.select().from(bookings).where(eq(bookings.reference, reference)).limit(1);
-  if (!rows[0]) throw new ApiError(404, "not_found", "Ticket not found.");
-  return (await ticketsFromRows(rows))[0];
-}
-
-/**
- * Existing-ticket retrieval for the homepage. The only key is the exact, unguessable Ticket ID (bookings.reference); the query is
- * parameterised and returns at most one row, so nothing about any other booking can be learned. Returns null when nothing matches.
- */
-export async function findTicket(q: TicketLookupInput): Promise<TicketData | null> {
-  const rows = await db.select().from(bookings).where(eq(bookings.reference, q.ticketId)).limit(1);
-  return (await ticketsFromRows(rows))[0] ?? null;
+  };
 }
 
 /* -------------------------------- bookings -------------------------------- */

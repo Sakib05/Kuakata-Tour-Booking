@@ -1,7 +1,7 @@
 import { bookingInputSchema } from "@/lib/validation";
 import { assertSameOrigin, ApiError, readJson, run } from "@/server/http";
 import { clientIp, rateAllowed, rateFail } from "@/server/security";
-import { createBookingWithCode, ticketsFromRows } from "@/server/store";
+import { createBookingWithCode } from "@/server/store";
 
 export const dynamic = "force-dynamic";
 
@@ -18,8 +18,6 @@ export async function POST(req: Request) {
     const input = bookingInputSchema.parse(await readJson(req));
     try {
       const r = await createBookingWithCode(input);
-      // The ticket is built from the row that was just committed to the database (never from the submitted form).
-      const [ticket] = await ticketsFromRows([r]);
       return {
         status: 201,
         body: {
@@ -30,7 +28,6 @@ export async function POST(req: Request) {
             gender: r.gender,
             status: r.bookingStatus,
           },
-          ticket,
         },
       };
     } catch (e) {

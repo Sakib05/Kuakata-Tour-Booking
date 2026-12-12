@@ -55,11 +55,3 @@ BASE=http://localhost:3000 ADMIN_USER=… ADMIN_PASS=… bash tests/api.sh      
 
 ## V7 notes
 See `CHANGES_V7.md`. Horns are automatic (no horn button). Simulation test: `npx tsx tests/sim/speed-and-horns.ts`.
-
-## V9 notes
-
-See `CHANGES_V9.md`. Homepage = ticket retrieval (see V10). Tests: `npx tsx tests/sim/congestion.ts`, `tests/e2e/v10-tickets.mjs`.
-
-## V10 notes
-
-See `CHANGES_V10.md`. The homepage is "Retrieve Your Ticket": one field, **Ticket ID only** (`POST /api/tickets/lookup { "ticketId": "KT26-XXXXXX" }`).

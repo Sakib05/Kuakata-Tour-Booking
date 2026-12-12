@@ -9,7 +9,7 @@ const TicketView = lazy(() => import("@/components/TicketView").then((m) => ({ d
 const AdminClient = lazy(() => import("@/components/AdminClient").then((m) => ({ default: m.AdminClient })));
 
 const TITLES: Record<string, string> = {
-  home: "Retrieve Your Ticket — KUAKATA TOUR 2026",
+  home: "KUAKATA TOUR 2026 — Accounting Department Bus Seat Booking",
   book: "Explore the bus & book a seat — KUAKATA TOUR 2026",
   ticket: "Your ticket — KUAKATA TOUR 2026",
   admin: "Admin — KUAKATA TOUR 2026",

@@ -1,11 +1,11 @@
 "use client";
 
-import { dynamic, Link } from "@/lib/nav";
+import { dynamic, Link, useRouter } from "@/lib/nav";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Box, Bus, ChevronLeft, ChevronRight, Eye, House, Map as MapIcon, MousePointerClick, ScanEye, Ticket, Undo2, Volume2, VolumeX, X, type LucideIcon } from "lucide-react";
 import { JourneyAudio } from "@/lib/audio";
 import { getVehicleAudio, useAudioUi } from "@/lib/vehicleAudio";
-import { buildLayout, DEFAULT_CONFIG, STATUS_COLORS, type Gender, type SeatDef, type SeatStatus } from "@/lib/layout";
+import { buildLayout, DEFAULT_CONFIG, STATUS_COLORS, type Gender, type SeatStatus } from "@/lib/layout";
 import { useSeats } from "@/lib/useSeats";
 import { hasWebGL } from "@/lib/webgl";
 import { BookingModal } from "./BookingModal";
@@ -41,6 +41,7 @@ const VIEWS: { id: ViewName; label: string; icon: LucideIcon }[] = [
 const NO_GENDERS: Record<string, Gender> = {};
 
 export function BookingExperience() {
+  const router = useRouter();
   const { data, refresh } = useSeats(null, 5000);
   const config = data?.config ?? DEFAULT_CONFIG;
   const booked = data?.bookedSeats;
@@ -60,10 +61,6 @@ export function BookingExperience() {
   const muted = useAudioUi().muted;
   const [toast, setToast] = useState<{ msg: string; tone: "info" | "error" } | null>(null);
   const [booking, setBooking] = useState(false);
-  // The seat the open booking dialog belongs to. It must outlive the seat selection: once the booking is saved the seat counts as taken,
-  // the selection is cleared, but the issuing animation and the ticket still have to stay on screen.
-  const [bookingSeat, setBookingSeat] = useState<SeatDef | null>(null);
-  const justBooked = useRef<string | null>(null);
   const audio = useRef<JourneyAudio | null>(null);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -101,13 +98,12 @@ export function BookingExperience() {
     const gone = !layout.seats.some((s) => s.label === selected);
     const taken = status[selected] === "booked" || status[selected] === "blocked";
     if (gone || taken) {
-      const mine = justBooked.current === selected; // our own booking has just been saved: not a conflict
       // eslint-disable-next-line react-hooks/set-state-in-effect
       setSelected(null);
       setMode("overview");
-      if (!mine) setBooking(false);
+      setBooking(false);
       audio.current?.setPlaying(false);
-      if (taken && !mine) flash(`Seat ${selected} was just reserved by someone else.`, "error");
+      if (taken) flash(`Seat ${selected} was just reserved by someone else.`, "error");
     }
   }, [status, selected, layout, flash]);
 
@@ -318,7 +314,7 @@ export function BookingExperience() {
                     <Eye className="h-4 w-4" aria-hidden /> Preview
                   </button>
                 )}
-                <button className="btn btn-gold" onClick={() => { setBookingSeat(seat); setBooking(true); }}>
+                <button className="btn btn-gold" onClick={() => setBooking(true)}>
                   <Ticket className="h-4 w-4" aria-hidden /> Book seat
                 </button>
               </div>
@@ -340,7 +336,7 @@ export function BookingExperience() {
                 <ChevronRight className="h-5 w-5" aria-hidden />
               </button>
               <ViewMenu options={VIEWS} active={view.name} onSelect={(id) => setView((c) => ({ name: id, n: c.n + 1 }))} placement="up" compact />
-              <button className="btn btn-gold !min-h-11 shrink-0 !px-4" onClick={() => { setBookingSeat(seat); setBooking(true); }}>
+              <button className="btn btn-gold !min-h-11 shrink-0 !px-4" onClick={() => setBooking(true)}>
                 <Ticket className="h-4 w-4" aria-hidden /> Book
               </button>
             </div>
@@ -348,24 +344,19 @@ export function BookingExperience() {
         </div>
       </div>
 
-      {booking && bookingSeat && (
+      {booking && seat && (
         <BookingModal
-          seat={bookingSeat}
-          onClose={() => {
-            setBooking(false);
-            setBookingSeat(null);
-            justBooked.current = null;
-          }}
+          seat={seat}
+          onClose={() => setBooking(false)}
           onConflict={() => {
             refresh();
           }}
-          onBooked={(ticket) => {
-            justBooked.current = ticket.seatLabel;
+          onSuccess={(ref) => {
             try {
-              localStorage.setItem("kt26:lastTicket", ticket.reference);
+              localStorage.setItem("kt26:lastTicket", ref);
             } catch {}
             audio.current?.setPlaying(false);
-            refresh();
+            router.push(`/ticket/${ref}`);
           }}
         />
       )}

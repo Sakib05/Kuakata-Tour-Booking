@@ -59,10 +59,6 @@ export interface Veh {
   wy: number;
   wz: number;
   bornFast: boolean;
-  /** seconds this vehicle has been held up by a slower leader; the longer it waits, the smaller the gap it accepts when pulling out */
-  wait?: number;
-  /** seconds this vehicle has been (almost) standing still; used by the stall watchdog */
-  stall?: number;
 }
 
 interface KindSet {
@@ -218,25 +214,6 @@ export class TrafficSystem {
 
   /** Initial population: vehicles spread over the visible stretch so the road is never empty at the start. */
   private populate(offset: number) {
-    this.populateRaw(offset);
-    this.settle();
-  }
-
-  /** Initial speeds are matched to the vehicle in front (same rule as for newly spawned vehicles) so nobody starts on a collision course. */
-  private settle() {
-    for (let lane = 0; lane < 4; lane++) {
-      const dir = LANE_DIR[lane];
-      const row = this.S.veh.filter((q) => q.lane === lane).sort((a, b) => (b.s - a.s) * dir);
-      for (let i = 1; i < row.length; i++) {
-        const lead = row[i - 1];
-        const f = row[i];
-        const gap = (lead.s - f.s) * dir - (lead.len + f.len) / 2;
-        f.v = Math.min(f.v, Math.max(0, lead.v + (gap - 3) / 1.6));
-      }
-    }
-  }
-
-  private populateRaw(offset: number) {
     for (let lane = 0; lane < 4; lane++) {
       let s = offset - 120 + this.rnd() * 30;
       while (s < offset + 440) {
@@ -295,19 +272,13 @@ export class TrafficSystem {
   }
 
   /** Is there room for `self` (speed v) in lane L? */
-  private laneFree(self: Veh, L: number, bus: Veh, isBus: boolean, fwd = 8, back = 10, patience = 0): boolean {
+  private laneFree(self: Veh, L: number, bus: Veh, isBus: boolean, fwd = 8, back = 10): boolean {
     const dir = self.dir;
-    // Patience (0..1): a driver stuck behind a slow vehicle for a while accepts a tighter - but still safe - gap, and drivers in the
-    // target lane make room. Without it a dense passing lane never offers a big enough gap and whole platoons crawl behind one slow vehicle.
-    fwd *= 1 - 0.4 * patience;
-    back *= 1 - 0.4 * patience;
-    const kF = 1.7 * (1 - 0.3 * patience);
-    const kB = 2.1 * (1 - 0.3 * patience);
     const test = (w: Veh) => {
       const d = (w.s - self.s) * dir;
       const g = Math.abs(d) - (w.len + self.len) / 2;
-      if (d >= 0) return g > fwd + Math.max(0, self.v - w.v) * kF;
-      return g > back + Math.max(0, w.v - self.v) * kB;
+      if (d >= 0) return g > fwd + Math.max(0, self.v - w.v) * 2.0;
+      return g > back + Math.max(0, w.v - self.v) * 2.6;
     };
     for (const w of this.S.veh) if (w !== self && this.occ(w, L) && test(w)) continue; else if (w !== self && this.occ(w, L)) return false;
     if (!isBus && dir === 1 && this.busOcc(L) && !test(bus)) return false;
@@ -320,14 +291,14 @@ export class TrafficSystem {
    */
   private zoneFactor(s: number, id: number, jamBias: number) {
     const z = trafficAt(s);
-    let f = 1 - 0.38 * z.jam * jamBias;
+    let f = 1 - 0.5 * z.jam * jamBias;
     if (z.jam > 0.6) {
-      // gentle stop-and-go waves that travel backwards through the queue (never a full stop: the trough keeps ~65 % of the zone speed)
+      // stop-and-go waves that travel backwards through the queue
       const wave = Math.sin(2 * Math.PI * (s / 140 - this.S.time / 22) + (id % 5) * 0.15);
-      const m = 0.72 + 0.28 * sstep(-0.35, 0.45, wave);
+      const m = 0.5 + 0.5 * sstep(-0.35, 0.45, wave);
       f *= lerp(1, m, clamp((z.jam - 0.6) / 0.4, 0, 1));
     }
-    return Math.max(0.34, f);
+    return Math.max(0.15, f);
   }
 
   /** `amax` = free-road acceleration, `aBrake` = the "comfortable" braking authority used by the interaction term. */
@@ -337,7 +308,7 @@ export class TrafficSystem {
     if (lead) {
       const s0 = 2.2 + jam * 0.6;
       const dv = v - lead.v;
-      const sStar = s0 + Math.max(0, v * 1.2 + (v * dv) / (2 * Math.sqrt(aBrake * b)));
+      const sStar = s0 + Math.max(0, v * 1.35 + (v * dv) / (2 * Math.sqrt(aBrake * b)));
       a -= aBrake * Math.pow(sStar / Math.max(0.3, gap), 2);
     }
     return clamp(a, -9, amax);
@@ -426,17 +397,10 @@ export class TrafficSystem {
     } else {
       this.S.yaw *= 0.9;
     }
-    if (m.playing && this.S.latT >= 1 && this.S.busCd <= 0 && m.v > 3) {
+    if (m.playing && this.S.latT >= 1 && this.S.busCd <= 0 && m.v > 6) {
       if (this.S.latTarget === 0) {
         const ld = this.leader(bus, 0, bus, true);
-        // Overtake whenever a slower vehicle holds the bus up, in congestion as well - but only when it actually pays off:
-        // the passing lane must be free of vehicles that would box the bus in, and must not be queued behind a vehicle as slow as the leader.
-        const adj = this.leader(bus, 1, bus, true);
-        const held = !!ld.w && ld.gap < 90 && ld.w.v < free * 0.88;
-        bus.wait = held ? (bus.wait ?? 0) + 0.6 : 0; // evaluated roughly every busCd (0.6 s) while held up
-        const pat = clamp(((bus.wait ?? 0) - 3) / 8, 0, 1);
-        const pays = !adj.w || adj.gap > 45 || adj.w.v > (ld.w ? ld.w.v : 0) + 3;
-        if (ld.w && ld.gap < 90 && ld.w.v < free * 0.88 && ld.w.v > 1.5 && pays && this.laneFree(bus, 1, bus, true, 12, 12, pat)) {
+        if (ld.w && ld.gap < 75 && ld.w.v < free * 0.88 && bz.jam < 0.5 && ld.w.v > 1.5 && this.laneFree(bus, 1, bus, true, 14, 14)) {
           this.S.latFrom = this.S.lat;
           this.S.latTarget = LANE_XS[1];
           this.S.latT = 0;
@@ -465,18 +429,11 @@ export class TrafficSystem {
       const v0e = v.v0 * this.zoneFactor(v.s, v.id, jamBias);
       const L = v.chg ? v.chg.to : v.lane;
       const ld = this.leader(v, L, bus, false);
-      const held = !!ld.w && ld.w.v < v0e - 1.6 && ld.gap < 30 + v.v;
-      v.wait = held ? (v.wait ?? 0) + dt : Math.max(0, (v.wait ?? 0) - 2 * dt);
-      const pat = clamp(((v.wait ?? 0) - 3) / 8, 0, 1);
       let aa = this.idm(v.v, v0e, v.amax, z.jam, ld.w, ld.gap);
       if (v.chg) {
         const ld2 = this.leader(v, v.chg.from, bus, false);
         if (ld2.w && ld2.gap < ld.gap) aa = Math.min(aa, this.idm(v.v, v0e, v.amax, z.jam, ld2.w, ld2.gap));
       }
-      // Stall watchdog (deadlock safety net): a vehicle that has been standing for a long time although the road ahead is open
-      // is given a firm push so queues can never freeze permanently. Normal IDM behaviour never needs this.
-      v.stall = v.v < 0.4 ? (v.stall ?? 0) + dt : 0;
-      if (v.stall > 6 && (!ld.w || ld.gap > 3.5 + (ld.w.v < 0.4 ? 1.5 : 0))) aa = Math.max(aa, Math.min(v.amax, 1.6));
       v.v = Math.max(0, v.v + aa * dts);
       v.s += v.dir * v.v * dt;
       v.spin -= (v.v * dt) / this.specs.get(v.kind)!.r;
@@ -505,11 +462,11 @@ export class TrafficSystem {
         v.yaw *= 0.9;
         v.chgCd -= dt;
         if (v.lane === FAST_LANE[v.lane]) v.fastT += dt;
-        if (v.chgCd <= 0 && z.jam < 0.9 && v.v > 2.5) {
+        if (v.chgCd <= 0 && z.jam < 0.55 && v.v > 4) {
           v.chgCd = 0.7 + this.rnd() * 0.6;
           const slow = SLOW_LANE[v.lane];
           const fast = FAST_LANE[v.lane];
-          if (v.lane === slow && ld.w && ld.gap < 22 + v.v * 0.9 && ld.w.v < v0e - 1.6 && this.laneFree(v, fast, bus, false, 10, 12, pat)) {
+          if (v.lane === slow && ld.w && ld.gap < 22 + v.v * 0.9 && ld.w.v < v0e - 1.6 && this.laneFree(v, fast, bus, false, 10, 12)) {
             v.chg = { from: v.lane, to: fast, t: 0, dur: 2.4 };
             if (v.dir === 1 && ld.w === bus && ld.gap < 40) this.requestHorn(v, 0);
           } else if (v.lane === fast && v.fastT > 7 && v.v0 < 27 && this.laneFree(v, slow, bus, false, 22, 20)) {
@@ -544,8 +501,7 @@ export class TrafficSystem {
     // recycle / spawn
     const cull = (v: Veh) => {
       const d = (v.s - m.offset) * 1;
-      // a vehicle that has stood still for 30 s far from the bus is simply recycled (never happens in normal flow)
-      if ((v.stall ?? 0) > 30 && Math.abs(d) > 60) return true;
+      if (v.dir === 1) return d > 600 || d < -230;
       return d > 600 || d < -230;
     };
     for (let i = this.S.veh.length - 1; i >= 0; i--) if (cull(this.S.veh[i])) this.S.veh.splice(i, 1);
@@ -700,13 +656,6 @@ export class TrafficSystem {
         best = Math.min(best, d - (a.len + b.len) / 2);
       }
     return Math.round(best * 10) / 10;
-  }
-
-  /** QA: longest time (s) any vehicle has currently been standing still. */
-  maxStall() {
-    let w = 0;
-    for (const v of this.S.veh) w = Math.max(w, v.stall ?? 0);
-    return w;
   }
 
   /** Vehicles close to the bus (for positional audio). */

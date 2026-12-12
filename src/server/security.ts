@@ -96,12 +96,6 @@ export function rateFail(key: string, windowMs: number) {
   if (buckets.size > 5000) for (const [k, v] of buckets) if (v.reset < now) buckets.delete(k);
 }
 
-/** Seconds until `key` may try again (0 when it is not blocked). */
-export function rateRetryAfter(key: string): number {
-  const b = buckets.get(key);
-  return b && b.reset > Date.now() ? Math.ceil((b.reset - Date.now()) / 1000) : 0;
-}
-
 export const rateClear = (key: string) => void buckets.delete(key);
 
 export function clientIp(req: Request): string {

@@ -47,33 +47,20 @@ export function isRealDate(s: string): boolean {
   return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === s;
 }
 
-/**
- * Homepage "Retrieve Your Ticket". The ONLY accepted credential is the Ticket ID printed on the ticket (KT26-XXXXXX, six random
- * characters drawn with crypto.randomInt from a 32-character alphabet, i.e. about 1.07 billion combinations - never sequential).
- * Passenger names, phone numbers and booking codes are deliberately not accepted.
- */
-export const TICKET_ID_RE = /^KT26-[A-HJ-NP-Z2-9]{6}$/;
+/** Homepage ticket search: departure point, destination and travel date. */
+export const tripSearchSchema = z
+  .object({
+    from: z.string().trim().min(1, "Select a departure point"),
+    to: z.string().trim().min(1, "Select a destination"),
+    date: z
+      .string()
+      .trim()
+      .min(1, "Select a travel date")
+      .refine(isRealDate, "Enter a valid travel date"),
+  })
+  .refine((v) => v.from !== v.to, { message: "Departure and destination must be different", path: ["to"] });
 
-/** Canonical Ticket ID of whatever was typed (case, spaces and a missing hyphen are forgiven), or null when it can never be valid. */
-export function normalizeTicketId(input: string): string | null {
-  const c = input.replace(/[\s-]+/g, "").toUpperCase();
-  const id = /^KT26[A-Z0-9]{6}$/.test(c) ? `KT26-${c.slice(4)}` : null;
-  return id && TICKET_ID_RE.test(id) ? id : null;
-}
-
-export const ticketLookupSchema = z.object({
-  ticketId: z
-    .string({ message: "Enter your Ticket ID" })
-    .trim()
-    .min(1, "Enter your Ticket ID")
-    .max(24, "That Ticket ID is not valid")
-    .transform((s, ctx) => {
-      const id = normalizeTicketId(s);
-      if (!id) ctx.addIssue({ code: "custom", message: "That Ticket ID is not valid. It looks like KT26-AB12CD." });
-      return id ?? "";
-    }),
-});
-export type TicketLookupInput = z.infer<typeof ticketLookupSchema>;
+export type TripSearchInput = z.infer<typeof tripSearchSchema>;
 
 export const configSchema = z
   .object({
