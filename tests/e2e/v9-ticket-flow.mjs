@@ -57,7 +57,7 @@ async function home(name, vp) {
   check(`${name}: ticket shows id`, t.includes(TICKET));
   check(`${name}: ticket shows from/to`, t.includes("Satkhira") && t.includes("Kuakata"));
   check(`${name}: ticket shows passenger+seat+status`, /confirmed/i.test(t) && /passenger/i.test(t));
-  check(`${name}: ticket has no phone/gender`, !/01\d{9}|gender|male/i.test(t.replace(/female/gi, "")) || !/gender/i.test(t));
+  check(`${name}: ticket shows Mobile + Gender, no Seat position / Luxury Coach`, /mobile/i.test(t) && /gender/i.test(t) && !/seat position/i.test(t) && !/luxury coach/i.test(t));
   await page.waitForTimeout(700);
   await page.screenshot({ path: `${OUT}/${name}-ticket.png`, timeout: 120000 });
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);

@@ -51,14 +51,16 @@ export async function publicSeats(): Promise<SeatsPayload> {
 }
 
 /**
- * Public ticket lookup by the unguessable Ticket ID. Selects only the columns a ticket shows (no internal id, phone,
- * gender or booking-code link) and returns a purpose-built object, never a raw database row.
+ * Public ticket lookup by the unguessable Ticket ID. Selects only the columns a ticket shows (no internal id or
+ * booking-code link) and returns a purpose-built object, never a raw database row.
  */
 export async function getTicket(reference: string): Promise<TicketData> {
   const rows = await db
     .select({
       reference: bookings.reference,
       passengerName: bookings.passengerName,
+      phone: bookings.phone,
+      gender: bookings.gender,
       seatLabel: bookings.seatLabel,
       status: bookings.bookingStatus,
       createdAt: bookings.createdAt,
@@ -77,6 +79,8 @@ export async function getTicket(reference: string): Promise<TicketData> {
     busNumber: config.busNumber,
     busType: config.busType,
     passengerName: t.passengerName,
+    passengerPhone: t.phone ?? null,
+    passengerGender: t.gender === "female" ? "female" : "male",
     seatLabel: t.seatLabel,
     seatDescription: seat?.description ?? "",
     from: ROUTE_STOPS[0].name,

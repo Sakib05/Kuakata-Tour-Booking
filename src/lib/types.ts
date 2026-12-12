@@ -15,8 +15,9 @@ export interface RouteStop {
 }
 
 /**
- * Everything a ticket needs - and nothing more. No internal database id, no phone number, no booking-code data,
- * no gender. Built server-side from the booking record plus the admin-managed coach configuration.
+ * Everything a ticket needs - and nothing more. No internal database id and no booking-code data. The passenger's own
+ * mobile number and gender are printed on the ticket, so they are included. Built server-side from the booking record
+ * plus the admin-managed coach configuration.
  */
 export interface TicketData {
   /** public, unguessable Ticket ID / booking reference (KT26-XXXXXX) */
@@ -26,6 +27,10 @@ export interface TicketData {
   busNumber: string;
   busType: string;
   passengerName: string;
+  /** mobile number the passenger entered when booking (null when the optional field was left empty) */
+  passengerPhone: string | null;
+  /** gender the passenger selected when booking */
+  passengerGender: Gender;
   seatLabel: string;
   seatDescription: string;
   /** departure location and destination (start and end of the real route) */

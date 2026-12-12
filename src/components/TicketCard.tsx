@@ -3,7 +3,18 @@
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Download, FileText, Printer } from "lucide-react";
 import type { TicketData } from "@/lib/types";
-import { downloadTicketPdf, downloadTicketPng, formatBookedAt, formatTravelDate, qrMatrix, ticketUrl } from "@/lib/ticketRender";
+import {
+  CONFIRMED_GREEN,
+  downloadTicketPdf,
+  downloadTicketPng,
+  formatBookedAt,
+  formatGender,
+  formatPhone,
+  formatTravelDate,
+  qrMatrix,
+  ticketBusType,
+  ticketUrl,
+} from "@/lib/ticketRender";
 
 // Navy used for the bus mark (text on the ivory / champagne areas uses darker gold and slate inks).
 const INK = "#101d3a";
@@ -111,18 +122,13 @@ export function TicketCard({ ticket: t }: { ticket: TicketData }) {
         {/* ------------------------------ main ------------------------------ */}
         <div className="px-6 pb-7 pt-8 sm:px-10 sm:pb-9 sm:pt-10">
           <header className="tk-head flex flex-wrap items-center justify-between gap-x-6 gap-y-3 text-[#f6f1e4]">
-            <div className="flex items-center gap-4">
-              <span className="grid h-11 w-11 shrink-0 rotate-45 place-items-center border border-[#d7b46a]">
-                <span className="-rotate-45 font-display text-lg text-[#d7b46a]">K</span>
-              </span>
-              <div>
-                <p className="font-display text-[15px] font-semibold tracking-[0.14em] min-[420px]:text-lg min-[420px]:tracking-[0.2em] sm:text-[22px] sm:tracking-[0.24em]">KUAKATA TOUR 2026</p>
-                <p className="mt-1 text-[10px] font-semibold uppercase tracking-[0.3em] text-[#d7b46a]">Luxury coach | Boarding pass</p>
-              </div>
+            <div>
+              <p className="font-display text-[15px] font-semibold tracking-[0.14em] min-[420px]:text-lg min-[420px]:tracking-[0.2em] sm:text-[22px] sm:tracking-[0.24em]">KUAKATA TOUR 2026</p>
+              <p className="mt-1 text-[10px] font-semibold uppercase tracking-[0.3em] text-[#d7b46a]">Boarding pass</p>
             </div>
             <div className="text-left sm:text-right">
-              <p className="text-[10px] font-semibold uppercase tracking-[0.26em] text-[#98a3ba]">Accounting Department</p>
-              <p className="mt-1 text-[10px] font-semibold uppercase tracking-[0.22em] text-[#9c8450]">{t.busType}</p>
+              <p className="text-[10px] font-semibold uppercase tracking-[0.26em] text-[#bcc6da]">Accounting Department</p>
+              <p className="mt-1 text-[10px] font-semibold uppercase tracking-[0.22em] text-[#9c8450]">{ticketBusType(t.busType)}</p>
             </div>
           </header>
 
@@ -166,9 +172,12 @@ export function TicketCard({ ticket: t }: { ticket: TicketData }) {
 
           <div className="my-6 h-px bg-[#b8964a]/45 sm:my-7" />
 
-          <div className="grid grid-cols-2 gap-x-6 gap-y-5 sm:grid-cols-3">
-            <Detail label="Seat position" className="col-span-2 sm:col-span-1">
-              <span className="text-base sm:text-lg">{t.seatDescription || "Passenger seat"}</span>
+          <div className="grid grid-cols-2 gap-x-6 gap-y-5 sm:grid-cols-4 md:grid-cols-2 lg:grid-cols-4">
+            <Detail label="Mobile">
+              <span className="break-all text-base sm:text-lg">{formatPhone(t.passengerPhone)}</span>
+            </Detail>
+            <Detail label="Gender">
+              <span className="text-base sm:text-lg">{formatGender(t.passengerGender)}</span>
             </Detail>
             <Detail label="Booked on">
               <span className="text-base sm:text-lg">{formatBookedAt(t.bookedAt)}</span>
@@ -190,13 +199,21 @@ export function TicketCard({ ticket: t }: { ticket: TicketData }) {
 
           <p className="text-[10px] font-semibold uppercase tracking-[0.4em] text-[#8a6d2f]">Seat</p>
           <p className="font-display text-[88px] font-medium leading-none text-[#101d3a] sm:text-[104px]">{t.seatLabel}</p>
-          <span
-            className={`mt-4 inline-block rounded-full border px-5 py-2 text-[11px] font-bold uppercase tracking-[0.3em] ${
-              cancelled ? "border-[#b03a3a] text-[#9b2c2c]" : "border-[#b8964a] text-[#8a6d2f]"
-            }`}
-          >
-            {cancelled ? "Cancelled" : "Confirmed"}
-          </span>
+          {cancelled ? (
+            <span className="mt-4 inline-block rounded-full border border-[#b03a3a] px-5 py-2 text-[11px] font-bold uppercase tracking-[0.3em] text-[#9b2c2c]">
+              Cancelled
+            </span>
+          ) : (
+            <span
+              className="mt-4 inline-flex items-center gap-2.5 rounded-full px-6 py-2.5 text-[15px] font-bold leading-none tracking-[0.06em] text-white"
+              style={{ backgroundColor: CONFIRMED_GREEN }}
+            >
+              <svg viewBox="0 0 18 18" className="h-[15px] w-[15px] shrink-0" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                <path d="M2.5 9.5l4.5 4.5L15.5 4.5" />
+              </svg>
+              <span>Confirmed</span>
+            </span>
+          )}
           <div className="mt-6">
             <Qr text={link} />
           </div>

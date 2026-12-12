@@ -14,7 +14,10 @@ const GOLD = "#d7b46a";
 const GOLD_SOFT = "#ecd9a6";
 const GOLD_DIM = "#9c8450";
 const IVORY = "#f6f1e4";
-const MUTED = "#98a3ba";
+/** "Accounting Department" in the header: a slightly brighter steel-blue than before (#98a3ba), still quiet next to the gold. */
+const ACCOUNTING = "#bcc6da";
+/** Background of the "Confirmed" status badge. */
+export const CONFIRMED_GREEN = "#14805F";
 // Inks for text on the ivory / champagne areas of the premium background.
 const INK = "#101d3a";
 const GOLD_TXT = "#8a6f33";
@@ -43,6 +46,21 @@ export function formatBookedAt(iso: string): string {
     d.toLocaleString("en-GB", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", timeZone: "Asia/Dhaka" }) +
     " BST"
   );
+}
+
+/** Bus type for the ticket: the admin-entered value without the words "Luxury Coach" (they are not printed on the ticket). */
+export function ticketBusType(busType: string): string {
+  return busType.replace(/\bluxury\s+coach\b/gi, "").replace(/\s{2,}/g, " ").trim();
+}
+
+/** Passenger gender as stored ("male" | "female"), shown capitalised. */
+export function formatGender(g: string): string {
+  return g ? g.charAt(0).toUpperCase() + g.slice(1) : "";
+}
+
+/** The mobile number exactly as the passenger entered it; a dash when the (optional) field was left empty at booking. */
+export function formatPhone(p: string | null | undefined): string {
+  return p && p.trim() ? p.trim() : "\u2014";
 }
 
 export const ticketUrl = (reference: string) =>
@@ -106,17 +124,6 @@ function wrapLines(g: Ctx, text: string, maxW: number, maxLines: number): string
     return kept;
   }
   return lines;
-}
-
-function diamond(g: Ctx, x: number, y: number, r: number, fill = true) {
-  g.beginPath();
-  g.moveTo(x, y - r);
-  g.lineTo(x + r, y);
-  g.lineTo(x, y + r);
-  g.lineTo(x - r, y);
-  g.closePath();
-  if (fill) g.fill();
-  else g.stroke();
 }
 
 /** Diamond crosshatch: two families of 45 degree hairlines, `step` px apart horizontally. */
@@ -254,29 +261,19 @@ export function drawTicket(canvas: HTMLCanvasElement, t: TicketData, qr: boolean
   const PAD = 96;
   const RX0 = PAD;
   const RX1 = STUB_X - 66;
-  g.strokeStyle = GOLD;
-  g.lineWidth = 2;
-  diamond(g, PAD + 22, 112, 22, false);
-  g.fillStyle = GOLD;
-  g.font = `600 22px ${SERIF}`;
-  g.textAlign = "center";
-  g.fillText("K", PAD + 22, 120);
-  g.textAlign = "left";
-
   g.fillStyle = IVORY;
   g.font = `600 34px ${SERIF}`;
-  tracked(g, "KUAKATA TOUR 2026", PAD + 66, 108, 7);
+  tracked(g, "KUAKATA TOUR 2026", PAD, 108, 7);
   g.fillStyle = GOLD;
   g.font = `600 15px ${SANS}`;
-  tracked(g, "LUXURY COACH  |  BOARDING PASS", PAD + 66, 136, 4.5);
+  tracked(g, "BOARDING PASS", PAD, 136, 4.5);
 
-  g.fillStyle = MUTED;
+  g.fillStyle = ACCOUNTING;
   g.font = `600 15px ${SANS}`;
   tracked(g, "ACCOUNTING DEPARTMENT", RX1, 108, 4, "right");
   g.fillStyle = GOLD_DIM;
-  g.font = `500 15px ${SANS}`;
   g.font = `600 15px ${SANS}`;
-  tracked(g, fit(g, t.busType.toUpperCase(), 420), RX1, 136, 3.5, "right");
+  tracked(g, fit(g, ticketBusType(t.busType).toUpperCase(), 420), RX1, 136, 3.5, "right");
 
   /* ---------- route ---------- */
   g.fillStyle = "#8a6d2f";
@@ -346,14 +343,16 @@ export function drawTicket(canvas: HTMLCanvasElement, t: TicketData, qr: boolean
   g.lineTo(RX1, 600);
   g.stroke();
 
-  label("Seat position", col(0), 646);
-  g.font = `500 21px ${SERIF}`;
-  g.fillStyle = INK;
-  wrapLines(g, t.seatDescription || "Passenger seat", 340, 2).forEach((ln, i) => g.fillText(ln, col(0), 682 + i * 28));
-  label("Booked on", col(1), 646);
-  value(formatBookedAt(t.bookedAt), col(1), 684, 22, 340);
-  label("Ticket ID", col(2), 646);
-  value(t.reference, col(2), 684, 26, 340, GOLD_DEEP, MONO, 600);
+  /* four columns on the last row (Mobile, Gender, Booked on, Ticket ID) */
+  const col4 = (i: number) => PAD + i * 292;
+  label("Mobile", col4(0), 646);
+  value(formatPhone(t.passengerPhone), col4(0), 684, 24, 272);
+  label("Gender", col4(1), 646);
+  value(formatGender(t.passengerGender), col4(1), 684, 24, 272);
+  label("Booked on", col4(2), 646);
+  value(formatBookedAt(t.bookedAt), col4(2), 684, 20, 272);
+  label("Ticket ID", col4(3), 646);
+  value(t.reference, col4(3), 684, 24, 272, GOLD_DEEP, MONO, 600);
 
   g.fillStyle = MUTED_TXT;
   g.font = `500 14px ${SANS}`;
@@ -396,15 +395,49 @@ export function drawTicket(canvas: HTMLCanvasElement, t: TicketData, qr: boolean
   g.fillText(t.seatLabel, SC, 330);
   g.textAlign = "left";
 
-  g.font = `700 16px ${SANS}`;
-  const sw = 190;
-  g.strokeStyle = cancelled ? "#b03a3a" : "#b8964a";
-  g.lineWidth = 1.8;
-  g.beginPath();
-  g.roundRect(SC - sw / 2, 354, sw, 42, 21);
-  g.stroke();
-  g.fillStyle = cancelled ? "#9b2c2c" : GOLD_TXT;
-  tracked(g, cancelled ? "CANCELLED" : "CONFIRMED", SC, 381, 4.5, "center");
+  if (cancelled) {
+    g.font = `700 16px ${SANS}`;
+    const sw = 190;
+    g.strokeStyle = "#b03a3a";
+    g.lineWidth = 1.8;
+    g.beginPath();
+    g.roundRect(SC - sw / 2, 354, sw, 42, 21);
+    g.stroke();
+    g.fillStyle = "#9b2c2c";
+    tracked(g, "CANCELLED", SC, 381, 4.5, "center");
+  } else {
+    /* check mark + "Confirmed" on a solid #14805F pill; the check is a vector path so it never depends on installed fonts */
+    g.font = `700 18px ${SANS}`;
+    const label = "Confirmed";
+    const spacing = 2;
+    const textW = [...label].reduce((a, c) => a + g.measureText(c).width, 0) + spacing * (label.length - 1);
+    const checkW = 18;
+    const gap = 11;
+    const padX = 28;
+    const bw = padX * 2 + checkW + gap + textW;
+    const bh = 44;
+    const bx = SC - bw / 2;
+    const by = 354;
+    g.fillStyle = CONFIRMED_GREEN;
+    g.beginPath();
+    g.roundRect(bx, by, bw, bh, bh / 2);
+    g.fill();
+    const cx0 = bx + padX;
+    const cy0 = by + bh / 2;
+    g.strokeStyle = "#ffffff";
+    g.lineWidth = 3;
+    g.lineCap = "round";
+    g.lineJoin = "round";
+    g.beginPath();
+    g.moveTo(cx0 + 1, cy0 + 0.5);
+    g.lineTo(cx0 + 6.5, cy0 + 6);
+    g.lineTo(cx0 + 17, cy0 - 6);
+    g.stroke();
+    g.lineCap = "butt";
+    g.lineJoin = "miter";
+    g.fillStyle = "#ffffff";
+    tracked(g, label, cx0 + checkW + gap, by + bh / 2 + 6.5, spacing);
+  }
 
   const qn = qr.length;
   const tile = 206;
