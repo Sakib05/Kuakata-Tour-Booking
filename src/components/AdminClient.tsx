@@ -7,6 +7,7 @@ import { buildLayout, DEFAULT_CONFIG, type BusConfig, type Gender } from "@/lib/
 import { api, downloadBookingsCsv } from "@/lib/adminApi";
 import { CodesTab } from "./BookingCodesAdmin";
 import { TicketPrintStudio } from "./print/TicketPrintStudio";
+import { SeatPlanManager } from "./seatplan/SeatPlanManager";
 import { GenderPicker } from "./GenderPicker";
 import { Legend, SeatMap2D } from "./SeatMap2D";
 
@@ -30,7 +31,7 @@ interface AdminData {
   bookings: AdminBooking[];
 }
 
-type Tab = "bookings" | "codes" | "tickets" | "map" | "layout";
+type Tab = "bookings" | "codes" | "tickets" | "seatplan" | "map" | "layout";
 
 export function AdminClient() {
   const [auth, setAuth] = useState<"loading" | "out" | "in">("loading");
@@ -104,6 +105,7 @@ export function AdminClient() {
             ["bookings", "Bookings"],
             ["codes", "Booking Codes"],
             ["tickets", "Ticket Management · Advanced Printing"],
+            ["seatplan", "Seat Plan Management"],
             ["map", "Seat map"],
             ["layout", "Bus layout"],
           ] as [Tab, string][]
@@ -124,6 +126,7 @@ export function AdminClient() {
         {tab === "bookings" && <BookingsTab data={data} reload={load} note={note} />}
         {tab === "codes" && <CodesTab note={note} />}
         {tab === "tickets" && <TicketPrintStudio note={note} onSessionExpired={() => setAuth("out")} />}
+        {tab === "seatplan" && <SeatPlanManager note={note} onSessionExpired={() => setAuth("out")} />}
         {tab === "map" && <MapTab data={data} reload={load} note={note} />}
         {tab === "layout" && <LayoutTab data={data} reload={load} note={note} />}
       </div>

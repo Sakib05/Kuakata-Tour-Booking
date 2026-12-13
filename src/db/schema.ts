@@ -98,3 +98,55 @@ export const bookings = pgTable(
     uniqueIndex("bookings_code_uq").on(t.bookingCodeId),
   ],
 );
+
+/* ------------------------------------------------------------------------------------------------------------------
+ * Seat Plan Management (college submission). Additive only: no existing table or column is changed.
+ * ---------------------------------------------------------------------------------------------------------------- */
+
+/** Single-row table (id = 1): the admin's allocation settings (mode + pinned seats) and PDF configuration. */
+export const seatPlanSettings = pgTable("seat_plan_settings", {
+  id: integer("id").primaryKey(),
+  /** SeatPlanSettings (see src/lib/seatplan/model.ts) */
+  settings: jsonb("settings").$type<Record<string, unknown>>().notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedBy: integer("updated_by").references(() => admins.id, { onDelete: "set null" }),
+});
+
+/**
+ * One row per seat plan version. `snapshot` is a self-contained copy of everything the official document needs
+ * (bus layout geometry, passengers, categories, seats, capacity), so a FINALIZED version never changes when live
+ * bookings do. Only DRAFT rows may be rewritten; FINALIZED / SUPERSEDED rows are immutable (enforced in the server
+ * code with `WHERE status = 'DRAFT'` conditions).
+ */
+export const seatPlanVersions = pgTable(
+  "seat_plan_versions",
+  {
+    id: serial("id").primaryKey(),
+    version: integer("version").notNull(),
+    status: text("status").notNull().default("DRAFT"),
+    snapshot: jsonb("snapshot").$type<Record<string, unknown>>().notNull(),
+    /** PDF configuration the document was prepared with (paper, orientation, content, optional fields). */
+    pdfOptions: jsonb("pdf_options").$type<Record<string, unknown>>().notNull(),
+    /** hash of the allocation, used to detect that live bookings no longer match this version */
+    fingerprint: text("fingerprint").notNull(),
+    totalPassengers: integer("total_passengers").notNull(),
+    teacherCount: integer("teacher_count").notNull(),
+    femaleCount: integer("female_count").notNull(),
+    maleCount: integer("male_count").notNull(),
+    capacity: integer("capacity").notNull(),
+    createdBy: integer("created_by").references(() => admins.id, { onDelete: "set null" }),
+    createdByName: text("created_by_name").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    finalizedBy: integer("finalized_by").references(() => admins.id, { onDelete: "set null" }),
+    finalizedByName: text("finalized_by_name"),
+    finalizedAt: timestamp("finalized_at", { withTimezone: true }),
+    supersededAt: timestamp("superseded_at", { withTimezone: true }),
+  },
+  (t) => [
+    check("seat_plan_versions_status_chk", sql`${t.status} in ('DRAFT','FINALIZED','SUPERSEDED')`),
+    uniqueIndex("seat_plan_versions_version_uq").on(t.version),
+    // at most one draft and at most one current (FINALIZED) version at any time
+    uniqueIndex("seat_plan_versions_one_draft_uq").on(t.status).where(sql`${t.status} = 'DRAFT'`),
+    uniqueIndex("seat_plan_versions_one_final_uq").on(t.status).where(sql`${t.status} = 'FINALIZED'`),
+  ],
+);
