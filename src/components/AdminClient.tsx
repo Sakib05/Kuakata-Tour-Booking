@@ -6,6 +6,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { buildLayout, DEFAULT_CONFIG, type BusConfig, type Gender } from "@/lib/layout";
 import { api, downloadBookingsCsv } from "@/lib/adminApi";
 import { CodesTab } from "./BookingCodesAdmin";
+import { TicketPrintStudio } from "./print/TicketPrintStudio";
 import { GenderPicker } from "./GenderPicker";
 import { Legend, SeatMap2D } from "./SeatMap2D";
 
@@ -16,11 +17,12 @@ interface AdminBooking {
   passengerName: string;
   gender: Gender;
   phone: string | null;
+  passengerType: "TEACHER" | "STUDENT" | null;
   createdAt: string;
   /** masked booking code used for this booking (null for manual reservations) */
   code: string | null;
 }
-type StudentForm = { passengerName: string; gender: Gender | ""; phone: string };
+type StudentForm = { passengerName: string; gender: Gender | ""; phone: string; passengerType: "TEACHER" | "STUDENT" };
 interface AdminData {
   admin?: string;
   config: BusConfig;
@@ -28,7 +30,7 @@ interface AdminData {
   bookings: AdminBooking[];
 }
 
-type Tab = "bookings" | "codes" | "map" | "layout";
+type Tab = "bookings" | "codes" | "tickets" | "map" | "layout";
 
 export function AdminClient() {
   const [auth, setAuth] = useState<"loading" | "out" | "in">("loading");
@@ -101,6 +103,7 @@ export function AdminClient() {
           [
             ["bookings", "Bookings"],
             ["codes", "Booking Codes"],
+            ["tickets", "Ticket Management · Advanced Printing"],
             ["map", "Seat map"],
             ["layout", "Bus layout"],
           ] as [Tab, string][]
@@ -120,6 +123,7 @@ export function AdminClient() {
       <div className="mt-5">
         {tab === "bookings" && <BookingsTab data={data} reload={load} note={note} />}
         {tab === "codes" && <CodesTab note={note} />}
+        {tab === "tickets" && <TicketPrintStudio note={note} onSessionExpired={() => setAuth("out")} />}
         {tab === "map" && <MapTab data={data} reload={load} note={note} />}
         {tab === "layout" && <LayoutTab data={data} reload={load} note={note} />}
       </div>
@@ -192,7 +196,7 @@ function StudentFields({
   set,
 }: {
   v: StudentForm;
-  set: (k: "passengerName" | "gender" | "phone", val: string) => void;
+  set: (k: "passengerName" | "gender" | "phone" | "passengerType", val: string) => void;
 }) {
   return (
     <div className="space-y-3">
@@ -201,6 +205,13 @@ function StudentFields({
         <input className="field" value={v.passengerName} onChange={(e) => set("passengerName", e.target.value)} maxLength={80} />
       </div>
       <GenderPicker value={v.gender} onChange={(g) => set("gender", g)} id="adm-gender" />
+      <div>
+        <label className="label" htmlFor="adm-ptype">Passenger type</label>
+        <select id="adm-ptype" className="field" value={v.passengerType} onChange={(e) => set("passengerType", e.target.value)}>
+          <option value="STUDENT">Student (Female / Male Student by gender)</option>
+          <option value="TEACHER">Teacher</option>
+        </select>
+      </div>
       <div>
         <label className="label">Phone (optional)</label>
         <input className="field" value={v.phone} onChange={(e) => set("phone", e.target.value)} maxLength={18} inputMode="tel" />
@@ -221,7 +232,7 @@ function useAvailable(data: AdminData) {
 function ManualReserve({ data, seat, onClose, reload, note }: { data: AdminData; seat?: string; onClose: () => void; reload: () => void; note: Note }) {
   const available = useAvailable(data);
   const [seatLabel, setSeatLabel] = useState(seat ?? available[0]?.label ?? "");
-  const [f, setF] = useState<StudentForm>({ passengerName: "", gender: "", phone: "" });
+  const [f, setF] = useState<StudentForm>({ passengerName: "", gender: "", phone: "", passengerType: "STUDENT" });
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   return (
@@ -295,7 +306,7 @@ function ChangeSeat({ data, booking, onClose, reload, note }: { data: AdminData;
 }
 
 function EditBooking({ booking, onClose, reload, note }: { booking: AdminBooking; onClose: () => void; reload: () => void; note: Note }) {
-  const [f, setF] = useState<StudentForm>({ passengerName: booking.passengerName, gender: booking.gender, phone: booking.phone ?? "" });
+  const [f, setF] = useState<StudentForm>({ passengerName: booking.passengerName, gender: booking.gender, phone: booking.phone ?? "", passengerType: booking.passengerType ?? "STUDENT" });
   const [err, setErr] = useState("");
   return (
     <Modal title={`Edit details — seat ${booking.seatLabel}`} onClose={onClose}>

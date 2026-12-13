@@ -3,6 +3,8 @@ import { randomInt } from "node:crypto";
 import { db } from "@/db";
 import { bookingCodes, bookings, busConfig } from "@/db/schema";
 import { buildLayout, DEFAULT_CONFIG, type BusConfig, type Gender } from "@/lib/layout";
+import { categoryOf, EXCLUDE_MESSAGE, type ExcludedReason, type ExcludedTicket, type PrintListRow, type PrintTicket } from "@/lib/print/model";
+import { normalizeTicketId } from "@/lib/ticketId";
 import { ROUTE_STOPS } from "@/lib/stops";
 import type { SeatsPayload, TicketData } from "@/lib/types";
 import type { AdminBookingInput } from "@/lib/validation";
@@ -206,6 +208,7 @@ export async function createManualBooking(input: AdminBookingInput) {
           gender: input.gender,
           phone: input.phone,
           seatLabel: input.seatLabel,
+          passengerType: input.passengerType ?? null,
         })
         .returning();
       return row;
@@ -233,7 +236,12 @@ export async function updateBooking(
         const d = patch.details;
         await tx
           .update(bookings)
-          .set({ passengerName: d.passengerName, gender: d.gender, phone: d.phone })
+          .set({
+            passengerName: d.passengerName,
+            gender: d.gender,
+            phone: d.phone,
+            ...(d.passengerType ? { passengerType: d.passengerType } : {}),
+          })
           .where(eq(bookings.id, id));
       }
     });
@@ -263,6 +271,7 @@ export async function adminData() {
       passengerName: bookings.passengerName,
       gender: bookings.gender,
       phone: bookings.phone,
+      passengerType: bookings.passengerType,
       createdAt: bookings.createdAt,
       codeHint: bookingCodes.codeHint,
     })
@@ -418,4 +427,124 @@ export async function revokeCodes(ids: number[]) {
     .where(and(inArray(bookingCodes.id, ids), eq(bookingCodes.status, "UNUSED")))
     .returning({ id: bookingCodes.id });
   return r.length;
+}
+
+/* ------------------------- advanced ticket printing ------------------------- */
+/* Everything below is READ-ONLY: it never inserts, updates or deletes a booking. */
+
+const MAX_LIST = 2000;
+
+/** Light list for the ticket-selection table: every booking (confirmed and cancelled) with its physical seat order. */
+export async function printList(): Promise<{ rows: PrintListRow[]; counts: { confirmed: number; cancelled: number } }> {
+  const config = await getConfig();
+  const order = new Map(buildLayout(config).seats.map((s, i) => [s.label, i]));
+  const rows = await db
+    .select({
+      reference: bookings.reference,
+      passengerName: bookings.passengerName,
+      phone: bookings.phone,
+      gender: bookings.gender,
+      seatLabel: bookings.seatLabel,
+      status: bookings.bookingStatus,
+      passengerType: bookings.passengerType,
+      createdAt: bookings.createdAt,
+    })
+    .from(bookings)
+    .orderBy(asc(bookings.id))
+    .limit(MAX_LIST);
+  const out: PrintListRow[] = rows.map((b) => ({
+    reference: b.reference,
+    passengerName: b.passengerName,
+    passengerPhone: b.phone ?? null,
+    gender: b.gender === "female" ? "female" : "male",
+    seatLabel: b.seatLabel,
+    seatOrder: order.get(b.seatLabel) ?? 9999,
+    status: b.status === "CANCELLED" ? "CANCELLED" : "CONFIRMED",
+    category: categoryOf(b.gender, b.passengerType),
+    bookedAt: b.createdAt.toISOString(),
+  }));
+  return {
+    rows: out,
+    counts: {
+      confirmed: out.filter((r) => r.status === "CONFIRMED").length,
+      cancelled: out.filter((r) => r.status === "CANCELLED").length,
+    },
+  };
+}
+
+/**
+ * Fresh, validated ticket data for the selected Ticket IDs, using one query for all bookings and one for the coach
+ * configuration. Invalid, unknown, duplicate and cancelled IDs are NOT printed; each one is reported with a reason.
+ */
+export async function printTickets(refs: string[]): Promise<{ tickets: PrintTicket[]; excluded: ExcludedTicket[] }> {
+  const excluded: ExcludedTicket[] = [];
+  const skip = (reference: string, reason: ExcludedReason) =>
+    excluded.push({ reference, reason, message: EXCLUDE_MESSAGE[reason] });
+
+  const wanted: string[] = [];
+  const seen = new Set<string>();
+  for (const raw of refs) {
+    const id = normalizeTicketId(raw);
+    if (!id) {
+      skip(typeof raw === "string" ? raw.slice(0, 40) : "?", "invalid_id");
+    } else if (seen.has(id)) {
+      skip(id, "duplicate");
+    } else {
+      seen.add(id);
+      wanted.push(id);
+    }
+  }
+  if (!wanted.length) return { tickets: [], excluded };
+
+  const config = await getConfig();
+  const seatInfo = new Map(buildLayout(config).seats.map((s, i) => [s.label, { order: i, description: s.description }]));
+  const rows = await db
+    .select({
+      reference: bookings.reference,
+      passengerName: bookings.passengerName,
+      phone: bookings.phone,
+      gender: bookings.gender,
+      seatLabel: bookings.seatLabel,
+      status: bookings.bookingStatus,
+      passengerType: bookings.passengerType,
+      createdAt: bookings.createdAt,
+    })
+    .from(bookings)
+    .where(inArray(bookings.reference, wanted));
+  const byRef = new Map(rows.map((r) => [r.reference, r]));
+
+  const tickets: PrintTicket[] = [];
+  for (const id of wanted) {
+    const b = byRef.get(id);
+    if (!b) {
+      skip(id, "not_found");
+      continue;
+    }
+    if (b.status !== "CONFIRMED") {
+      skip(id, "cancelled");
+      continue;
+    }
+    const seat = seatInfo.get(b.seatLabel);
+    tickets.push({
+      reference: b.reference,
+      tripName: TRIP_NAME,
+      busName: config.busName,
+      busNumber: config.busNumber,
+      busType: config.busType,
+      passengerName: b.passengerName,
+      passengerPhone: b.phone ?? null,
+      passengerGender: b.gender === "female" ? "female" : "male",
+      seatLabel: b.seatLabel,
+      seatDescription: seat?.description ?? "",
+      from: ROUTE_STOPS[0].name,
+      to: ROUTE_STOPS[ROUTE_STOPS.length - 1].name,
+      departureDate: config.departureDate ?? null,
+      departureDetails: config.departure,
+      status: "CONFIRMED",
+      bookedAt: b.createdAt.toISOString(),
+      category: categoryOf(b.gender, b.passengerType),
+      seatOrder: seat?.order ?? 9999,
+    });
+  }
+  return { tickets, excluded };
 }

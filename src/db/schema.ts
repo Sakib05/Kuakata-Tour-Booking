@@ -77,6 +77,11 @@ export const bookings = pgTable(
     phone: text("phone"),
     /** Alphanumeric seat identifier (A1, A2, B1 …). The seat layout itself is configuration, not a table. */
     seatLabel: text("seat_label").notNull(),
+    /**
+     * Optional passenger type set by an administrator: 'TEACHER' or 'STUDENT'. NULL (every existing booking) means
+     * student; the student category (Female / Male Student) is then derived from `gender`. Used only by Ticket Printing.
+     */
+    passengerType: text("passenger_type"),
     /** NULL only for reservations entered manually by an administrator. */
     bookingCodeId: integer("booking_code_id").references(() => bookingCodes.id),
     bookingStatus: text("booking_status").notNull().default("CONFIRMED"),
@@ -86,6 +91,7 @@ export const bookings = pgTable(
   (t) => [
     check("bookings_status_chk", sql`${t.bookingStatus} in ('CONFIRMED','CANCELLED')`),
     check("bookings_gender_chk", sql`${t.gender} in ('male','female')`),
+    check("bookings_passenger_type_chk", sql`${t.passengerType} is null or ${t.passengerType} in ('TEACHER','STUDENT')`),
     // A seat can hold at most one CONFIRMED booking — enforced by the database itself.
     uniqueIndex("bookings_active_seat_uq").on(t.seatLabel).where(sql`${t.bookingStatus} = 'CONFIRMED'`),
     // One code can only ever be attached to one booking (even if that booking is later cancelled).

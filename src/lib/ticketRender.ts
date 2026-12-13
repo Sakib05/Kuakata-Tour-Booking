@@ -10,25 +10,25 @@ import type { TicketData } from "./types";
 export const TICKET_W = 1800;
 export const TICKET_H = 800;
 
-const GOLD = "#d7b46a";
-const GOLD_SOFT = "#ecd9a6";
-const GOLD_DIM = "#9c8450";
-const IVORY = "#f6f1e4";
+export const GOLD = "#d7b46a";
+export const GOLD_SOFT = "#ecd9a6";
+export const GOLD_DIM = "#9c8450";
+export const IVORY = "#f6f1e4";
 /** "Accounting Department" in the header: a slightly brighter steel-blue than before (#98a3ba), still quiet next to the gold. */
-const ACCOUNTING = "#bcc6da";
+export const ACCOUNTING = "#bcc6da";
 /** Background of the "Confirmed" status badge. */
 export const CONFIRMED_GREEN = "#14805F";
 // Inks for text on the ivory / champagne areas of the premium background.
-const INK = "#101d3a";
-const GOLD_TXT = "#8a6f33";
-const GOLD_DEEP = "#7a5c1c";
-const MUTED_TXT = "#5d6781";
+export const INK = "#101d3a";
+export const GOLD_TXT = "#8a6f33";
+export const GOLD_DEEP = "#7a5c1c";
+export const MUTED_TXT = "#5d6781";
 /** Colour of the area around the ticket in the PDF page (and behind the rounded corners of the flattened JPEG). */
 const PAGE = "#f4efe2";
 
-const SERIF = "'Iowan Old Style', 'Palatino Linotype', Palatino, 'Book Antiqua', Georgia, 'Times New Roman', serif";
-const SANS = "system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif";
-const MONO = "ui-monospace, 'SFMono-Regular', Menlo, Consolas, 'Courier New', monospace";
+export const SERIF = "'Iowan Old Style', 'Palatino Linotype', Palatino, 'Book Antiqua', Georgia, 'Times New Roman', 'Noto Sans Bengali', serif";
+export const SANS = "system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'Noto Sans Bengali', sans-serif";
+export const MONO = "ui-monospace, 'SFMono-Regular', Menlo, Consolas, 'Courier New', monospace";
 
 /* ------------------------------ formatting ------------------------------ */
 
@@ -81,10 +81,10 @@ export function qrMatrix(text: string): boolean[][] {
 
 /* -------------------------------- drawing -------------------------------- */
 
-type Ctx = CanvasRenderingContext2D;
+export type Ctx = CanvasRenderingContext2D;
 
 /** Text with letter-spacing that works in every browser (manual glyph advance). */
-function tracked(g: Ctx, text: string, x: number, y: number, spacing: number, align: "left" | "center" | "right" = "left") {
+export function tracked(g: Ctx, text: string, x: number, y: number, spacing: number, align: "left" | "center" | "right" = "left") {
   const chars = [...text];
   const widths = chars.map((c) => g.measureText(c).width);
   const total = widths.reduce((a, b) => a + b, 0) + spacing * Math.max(0, chars.length - 1);
@@ -98,14 +98,14 @@ function tracked(g: Ctx, text: string, x: number, y: number, spacing: number, al
   g.textAlign = prev;
 }
 
-function fit(g: Ctx, text: string, maxW: number): string {
+export function fit(g: Ctx, text: string, maxW: number): string {
   if (g.measureText(text).width <= maxW) return text;
   let s = text;
   while (s.length > 1 && g.measureText(`${s}...`).width > maxW) s = s.slice(0, -1);
   return `${s.trimEnd()}...`;
 }
 
-function wrapLines(g: Ctx, text: string, maxW: number, maxLines: number): string[] {
+export function wrapLines(g: Ctx, text: string, maxW: number, maxLines: number): string[] {
   const words = text.split(/\s+/);
   const lines: string[] = [];
   let cur = "";
@@ -127,7 +127,7 @@ function wrapLines(g: Ctx, text: string, maxW: number, maxLines: number): string
 }
 
 /** Diamond crosshatch: two families of 45 degree hairlines, `step` px apart horizontally. */
-function hatch(g: Ctx, x: number, y: number, w: number, h: number, step: number, color: string) {
+export function hatch(g: Ctx, x: number, y: number, w: number, h: number, step: number, color: string) {
   g.save();
   g.beginPath();
   g.rect(x, y, w, h);
@@ -146,7 +146,7 @@ function hatch(g: Ctx, x: number, y: number, w: number, h: number, step: number,
 }
 
 /** Minimal front-view bus mark: navy body, champagne windows and stripe, two wheels. */
-function busMark(g: Ctx, cx: number, cy: number) {
+export function busMark(g: Ctx, cx: number, cy: number) {
   g.fillStyle = INK;
   g.beginPath();
   g.roundRect(cx - 34, cy - 24, 68, 38, 11);
@@ -170,12 +170,14 @@ function busMark(g: Ctx, cx: number, cy: number) {
   }
 }
 
-export function drawTicket(canvas: HTMLCanvasElement, t: TicketData, qr: boolean[][]) {
+/** `scale` (default 1) renders the same artwork at a higher resolution for print; the design itself is unchanged. */
+export function drawTicket(canvas: HTMLCanvasElement, t: TicketData, qr: boolean[][], scale = 1) {
   const W = TICKET_W;
   const H = TICKET_H;
-  canvas.width = W;
-  canvas.height = H;
+  canvas.width = Math.round(W * scale);
+  canvas.height = Math.round(H * scale);
   const g = canvas.getContext("2d")!;
+  g.scale(scale, scale);
   const STUB_X = 1330;
   const cancelled = t.status === "CANCELLED";
 

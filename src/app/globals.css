@@ -496,3 +496,46 @@ html { scroll-behavior: smooth; }
     background: #fff !important;
   }
 }
+
+/* ---------------------------- Bulk ticket printing ---------------------------- */
+/* The Advanced Ticket Printing studio mounts .bulk-print-root on <body> only while printing. The paper size comes from a
+   temporary @page rule it injects (size = chosen paper, margin 0 = no browser header / footer). */
+.bulk-print-root {
+  display: none;
+}
+@media print {
+  body.kt-bulk-printing {
+    background: #fff !important;
+    margin: 0 !important;
+  }
+  body.kt-bulk-printing > *:not(.bulk-print-root) {
+    display: none !important;
+  }
+  body.kt-bulk-printing .bulk-print-root {
+    display: block !important;
+    position: static !important;
+  }
+  .bulk-print-root,
+  .bulk-print-root * {
+    visibility: visible !important;
+  }
+  .bulk-print-root .bulk-print-page {
+    break-after: page;
+    page-break-after: always;
+    break-inside: avoid;
+    page-break-inside: avoid;
+    margin: 0 !important;
+    box-shadow: none !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  .bulk-print-root .bulk-print-page:last-child {
+    break-after: auto;
+    page-break-after: auto;
+  }
+  .bulk-print-root img {
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+    image-rendering: auto;
+  }
+}

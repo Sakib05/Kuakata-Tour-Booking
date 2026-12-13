@@ -34,8 +34,11 @@ export const bookingInputSchema = z.object({
     .max(40, "That booking code is not valid"),
 });
 
-/** Administrator manual reservation (no code involved). */
-export const adminBookingInputSchema = z.object(passengerFields);
+/** Administrator manual reservation (no code involved). Only administrators can mark a passenger as a teacher. */
+export const adminBookingInputSchema = z.object({
+  ...passengerFields,
+  passengerType: z.enum(["TEACHER", "STUDENT"]).optional(),
+});
 
 export type BookingInput = z.infer<typeof bookingInputSchema>;
 export type AdminBookingInput = z.infer<typeof adminBookingInputSchema>;
