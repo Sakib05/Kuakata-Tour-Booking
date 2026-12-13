@@ -1,0 +1,93 @@
+--- a/src/lib/seatplan/render.ts
++++ b/src/lib/seatplan/render.ts
+@@ -294,17 +294,6 @@
+   text(g, `Page ${page} of ${pages}`, M.w - M.m, y + 1.2 * M.f, 8 * M.f, { align: "right", weight: 600 });
+ }
+ 
+-function watermark(g: G, M: Metrics, meta: DocMeta) {
+-  if (meta.status === "FINALIZED") return;
+-  g.save();
+-  g.translate(M.w / 2, M.h / 2);
+-  g.rotate(-Math.atan2(M.h, M.w) * 0.8);
+-  g.globalAlpha = 0.09;
+-  const label = meta.status === "SUPERSEDED" ? "SUPERSEDED" : meta.status === "DRAFT" ? "DRAFT" : "PREVIEW";
+-  text(g, label, 0, 0, 120 * M.f, { weight: 700, align: "center", base: "middle", color: "#7f1d1d" });
+-  g.restore();
+-}
+-
+ /* ------------------------------ page 1: diagram ------------------------------ */
+ 
+ function summaryStrip(g: G, M: Metrics, y: number, plan: PlanSnapshot, meta: DocMeta, o: PdfOptions): number {
+@@ -823,7 +812,7 @@
+ 
+ export const DEFAULT_DPI = 200;
+ 
+-/** Draws one page. The canvas must already have the right pixel size (paper mm × pxPerMm). */
++/** Draws one page (clean — no watermark). The canvas must already have the right pixel size (paper mm × pxPerMm). */
+ export function drawPage(canvas: HTMLCanvasElement, plan: PlanSnapshot, o: PdfOptions, meta: DocMeta, doc: DocPlan, pageIndex: number, pxPerMm: number) {
+   const g = canvas.getContext("2d");
+   if (!g) throw new Error("Canvas is not available in this browser.");
+@@ -838,7 +827,8 @@
+   if (spec.kind === "layout") drawLayoutPage(g, M, plan, o, meta);
+   else drawListPage(g, M, plan, o, meta, spec);
+   footer(g, M, plan, meta, o, pageIndex + 1, doc.pages.length);
+-  watermark(g, M, meta);
++  // NOTE: no background watermark is ever painted here. This routine produces the pages of the downloaded PDF and of the
++  // print view, which must be clean official documents. The on-screen preview marks itself with a DOM overlay instead.
+ }
+ 
+ export function newPageCanvas(doc: DocPlan, pxPerMm: number): HTMLCanvasElement {
+--- a/src/components/seatplan/PlanPreview.tsx
++++ b/src/components/seatplan/PlanPreview.tsx
+@@ -10,7 +10,7 @@
+ 
+ const PREVIEW_PX_PER_MM = 8;
+ 
+-function CanvasHost({ canvas, width }: { canvas: HTMLCanvasElement; width: number }) {
++function CanvasHost({ canvas, width, badge }: { canvas: HTMLCanvasElement; width: number; badge?: string }) {
+   const ref = useRef<HTMLDivElement>(null);
+   useEffect(() => {
+     const el = ref.current;
+@@ -20,7 +20,21 @@
+     canvas.style.display = "block";
+     el.replaceChildren(canvas);
+   }, [canvas]);
+-  return <div ref={ref} style={{ width }} className="bg-white shadow-[0_10px_40px_rgba(0,0,0,0.5)]" />;
++  return (
++    <div style={{ width }} className="relative bg-white shadow-[0_10px_40px_rgba(0,0,0,0.5)]">
++      <div ref={ref} />
++      {/* Screen-only indicator (plain DOM). It is NOT drawn into the page bitmaps, so it never reaches the PDF or the print view. */}
++      {badge && (
++        <span
++          data-testid="preview-badge"
++          aria-hidden
++          className="pointer-events-none absolute right-2 top-2 rounded-full border border-red-300/70 bg-white/85 px-2.5 py-0.5 text-[10px] font-bold tracking-widest text-red-700 shadow"
++        >
++          {badge}
++        </span>
++      )}
++    </div>
++  );
+ }
+ 
+ /**
+@@ -198,7 +212,7 @@
+       <div ref={wrap} className="flex-1 overflow-auto bg-[#0a0f1d] px-3 py-4" tabIndex={0}>
+         {canvases[cur] ? (
+           <div className="mx-auto w-fit">
+-            <CanvasHost canvas={canvases[cur]} width={width} />
++            <CanvasHost canvas={canvases[cur]} width={width} badge={meta.status === "FINALIZED" ? undefined : `${meta.status === "LIVE PREVIEW" ? "PREVIEW" : meta.status} · screen only`} />
+           </div>
+         ) : (
+           <p className="pulse-soft p-10 text-center text-sm text-slate-400">Preparing the document…</p>
+--- a/src/components/seatplan/SeatPlanManager.tsx
++++ b/src/components/seatplan/SeatPlanManager.tsx
+@@ -194,7 +194,7 @@
+       ? `Previews, downloads and prints use finalized Version ${ov.current.version}.`
+       : ov.draft && !ov.draft.stale
+         ? `Previews, downloads and prints use Draft Version ${ov.draft.version}.`
+-        : "No saved version matches the current bookings: previews show a live preview (watermarked, not official).";
++        : "No saved version matches the current bookings: previews show a live preview (not saved). Downloads and prints are always clean, without a watermark.";
+ 
+   /* --------------------------------- actions --------------------------------- */
+ 

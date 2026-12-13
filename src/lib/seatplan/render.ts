@@ -294,17 +294,6 @@ function footer(g: G, M: Metrics, plan: PlanSnapshot, meta: DocMeta, o: PdfOptio
   text(g, `Page ${page} of ${pages}`, M.w - M.m, y + 1.2 * M.f, 8 * M.f, { align: "right", weight: 600 });
 }
 
-function watermark(g: G, M: Metrics, meta: DocMeta) {
-  if (meta.status === "FINALIZED") return;
-  g.save();
-  g.translate(M.w / 2, M.h / 2);
-  g.rotate(-Math.atan2(M.h, M.w) * 0.8);
-  g.globalAlpha = 0.09;
-  const label = meta.status === "SUPERSEDED" ? "SUPERSEDED" : meta.status === "DRAFT" ? "DRAFT" : "PREVIEW";
-  text(g, label, 0, 0, 120 * M.f, { weight: 700, align: "center", base: "middle", color: "#7f1d1d" });
-  g.restore();
-}
-
 /* ------------------------------ page 1: diagram ------------------------------ */
 
 function summaryStrip(g: G, M: Metrics, y: number, plan: PlanSnapshot, meta: DocMeta, o: PdfOptions): number {
@@ -823,7 +812,7 @@ function drawListPage(g: G, M: Metrics, plan: PlanSnapshot, o: PdfOptions, meta:
 
 export const DEFAULT_DPI = 200;
 
-/** Draws one page. The canvas must already have the right pixel size (paper mm × pxPerMm). */
+/** Draws one page (clean — no watermark). The canvas must already have the right pixel size (paper mm × pxPerMm). */
 export function drawPage(canvas: HTMLCanvasElement, plan: PlanSnapshot, o: PdfOptions, meta: DocMeta, doc: DocPlan, pageIndex: number, pxPerMm: number) {
   const g = canvas.getContext("2d");
   if (!g) throw new Error("Canvas is not available in this browser.");
@@ -838,7 +827,8 @@ export function drawPage(canvas: HTMLCanvasElement, plan: PlanSnapshot, o: PdfOp
   if (spec.kind === "layout") drawLayoutPage(g, M, plan, o, meta);
   else drawListPage(g, M, plan, o, meta, spec);
   footer(g, M, plan, meta, o, pageIndex + 1, doc.pages.length);
-  watermark(g, M, meta);
+  // NOTE: no background watermark is ever painted here. This routine produces the pages of the downloaded PDF and of the
+  // print view, which must be clean official documents. The on-screen preview marks itself with a DOM overlay instead.
 }
 
 export function newPageCanvas(doc: DocPlan, pxPerMm: number): HTMLCanvasElement {

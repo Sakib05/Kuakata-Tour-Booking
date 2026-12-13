@@ -10,7 +10,7 @@ import { OptionsForm } from "./OptionsForm";
 
 const PREVIEW_PX_PER_MM = 8;
 
-function CanvasHost({ canvas, width }: { canvas: HTMLCanvasElement; width: number }) {
+function CanvasHost({ canvas, width, badge }: { canvas: HTMLCanvasElement; width: number; badge?: string }) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const el = ref.current;
@@ -20,7 +20,21 @@ function CanvasHost({ canvas, width }: { canvas: HTMLCanvasElement; width: numbe
     canvas.style.display = "block";
     el.replaceChildren(canvas);
   }, [canvas]);
-  return <div ref={ref} style={{ width }} className="bg-white shadow-[0_10px_40px_rgba(0,0,0,0.5)]" />;
+  return (
+    <div style={{ width }} className="relative bg-white shadow-[0_10px_40px_rgba(0,0,0,0.5)]">
+      <div ref={ref} />
+      {/* Screen-only indicator (plain DOM). It is NOT drawn into the page bitmaps, so it never reaches the PDF or the print view. */}
+      {badge && (
+        <span
+          data-testid="preview-badge"
+          aria-hidden
+          className="pointer-events-none absolute right-2 top-2 rounded-full border border-red-300/70 bg-white/85 px-2.5 py-0.5 text-[10px] font-bold tracking-widest text-red-700 shadow"
+        >
+          {badge}
+        </span>
+      )}
+    </div>
+  );
 }
 
 /**
@@ -198,7 +212,7 @@ export function PlanPreview({
       <div ref={wrap} className="flex-1 overflow-auto bg-[#0a0f1d] px-3 py-4" tabIndex={0}>
         {canvases[cur] ? (
           <div className="mx-auto w-fit">
-            <CanvasHost canvas={canvases[cur]} width={width} />
+            <CanvasHost canvas={canvases[cur]} width={width} badge={meta.status === "FINALIZED" ? undefined : `${meta.status === "LIVE PREVIEW" ? "PREVIEW" : meta.status} · screen only`} />
           </div>
         ) : (
           <p className="pulse-soft p-10 text-center text-sm text-slate-400">Preparing the document…</p>

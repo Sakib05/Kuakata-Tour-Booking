@@ -194,7 +194,7 @@ export function SeatPlanManager({ note, onSessionExpired }: { note: Note; onSess
       ? `Previews, downloads and prints use finalized Version ${ov.current.version}.`
       : ov.draft && !ov.draft.stale
         ? `Previews, downloads and prints use Draft Version ${ov.draft.version}.`
-        : "No saved version matches the current bookings: previews show a live preview (watermarked, not official).";
+        : "No saved version matches the current bookings: previews show a live preview (not saved). Downloads and prints are always clean, without a watermark.";
 
   /* --------------------------------- actions --------------------------------- */
 
