@@ -98,6 +98,72 @@ export function tracked(g: Ctx, text: string, x: number, y: number, spacing: num
   g.textAlign = prev;
 }
 
+export interface HeaderMetrics {
+  /** left edge / right edge of the header content */
+  x0: number;
+  x1: number;
+  /** baselines of the first (college / tour title) and second (department / boarding pass) lines */
+  y1: number;
+  y2: number;
+  collegeSize: number;
+  deptSize: number;
+  tourSize: number;
+  tourSpacing: number;
+  subSize: number;
+}
+
+export const COLLEGE_NAME = "Satkhira Govt. College";
+export const DEPARTMENT_NAME = "Accounting Department";
+export const TOUR_TITLE = "KUAKATA TOUR 2026";
+
+function trackedWidth(g: Ctx, text: string, spacing: number) {
+  return [...text].reduce((a, c) => a + g.measureText(c).width, 0) + spacing * Math.max(0, [...text].length - 1);
+}
+
+/**
+ * Ticket header text shared by the PDF/PNG ticket and the compact print ticket.
+ * Left: college name (most prominent) with the department smaller underneath. Right: the tour title with a quiet
+ * second line (boarding pass / coach type). The sizes shrink automatically if the two blocks would collide.
+ */
+export function drawTicketHeader(g: Ctx, t: TicketData, m: HeaderMetrics) {
+  let college = m.collegeSize;
+  let tour = m.tourSize;
+  const gap = 56;
+  const widths = () => {
+    g.font = `600 ${college}px ${SERIF}`;
+    const wl = g.measureText(COLLEGE_NAME).width;
+    g.font = `600 ${tour}px ${SERIF}`;
+    const wr = trackedWidth(g, TOUR_TITLE, m.tourSpacing * (tour / m.tourSize));
+    return [wl, wr];
+  };
+  for (let i = 0; i < 20; i++) {
+    const [wl, wr] = widths();
+    if (wl + wr + gap <= m.x1 - m.x0) break;
+    college -= 1;
+    tour -= 0.6;
+  }
+  const spacing = m.tourSpacing * (tour / m.tourSize);
+
+  g.textAlign = "left";
+  g.fillStyle = IVORY;
+  g.font = `600 ${college}px ${SERIF}`;
+  g.fillText(COLLEGE_NAME, m.x0, m.y1);
+  g.fillStyle = ACCOUNTING;
+  g.font = `600 ${m.deptSize}px ${SANS}`;
+  tracked(g, DEPARTMENT_NAME.toUpperCase(), m.x0, m.y2, m.deptSize * 0.2);
+
+  g.fillStyle = IVORY;
+  g.font = `600 ${tour}px ${SERIF}`;
+  tracked(g, TOUR_TITLE, m.x1, m.y1, spacing, "right");
+  g.font = `600 ${m.subSize}px ${SANS}`;
+  const bus = `· ${ticketBusType(t.busType).toUpperCase()}`;
+  const busW = Math.min(trackedWidth(g, bus, m.subSize * 0.2), 300);
+  g.fillStyle = GOLD_DIM;
+  tracked(g, fit(g, bus, 300), m.x1, m.y2, m.subSize * 0.2, "right");
+  g.fillStyle = GOLD;
+  tracked(g, "BOARDING PASS", m.x1 - busW - m.subSize * 0.7, m.y2, m.subSize * 0.2, "right");
+}
+
 export function fit(g: Ctx, text: string, maxW: number): string {
   if (g.measureText(text).width <= maxW) return text;
   let s = text;
@@ -263,19 +329,7 @@ export function drawTicket(canvas: HTMLCanvasElement, t: TicketData, qr: boolean
   const PAD = 96;
   const RX0 = PAD;
   const RX1 = STUB_X - 66;
-  g.fillStyle = IVORY;
-  g.font = `600 34px ${SERIF}`;
-  tracked(g, "KUAKATA TOUR 2026", PAD, 108, 7);
-  g.fillStyle = GOLD;
-  g.font = `600 15px ${SANS}`;
-  tracked(g, "BOARDING PASS", PAD, 136, 4.5);
-
-  g.fillStyle = ACCOUNTING;
-  g.font = `600 15px ${SANS}`;
-  tracked(g, "ACCOUNTING DEPARTMENT", RX1, 108, 4, "right");
-  g.fillStyle = GOLD_DIM;
-  g.font = `600 15px ${SANS}`;
-  tracked(g, fit(g, ticketBusType(t.busType).toUpperCase(), 420), RX1, 136, 3.5, "right");
+  drawTicketHeader(g, t, { x0: PAD, x1: RX1, y1: 104, y2: 140, collegeSize: 46, deptSize: 17, tourSize: 32, tourSpacing: 6, subSize: 15 });
 
   /* ---------- route ---------- */
   g.fillStyle = "#8a6d2f";

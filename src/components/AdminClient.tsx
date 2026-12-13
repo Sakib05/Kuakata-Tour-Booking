@@ -27,6 +27,8 @@ type StudentForm = { passengerName: string; gender: Gender | ""; phone: string; 
 interface AdminData {
   admin?: string;
   config: BusConfig;
+  /** server-derived status of every seat */
+  seatStatuses: Record<string, "AVAILABLE" | "BOOKED" | "UNAVAILABLE">;
   stats: { total: number; booked: number; available: number; blocked: number; cancelled: number };
   bookings: AdminBooking[];
 }
@@ -431,50 +433,139 @@ function BookingsTab({ data, reload, note }: { data: AdminData; reload: () => vo
 function MapTab({ data, reload, note }: { data: AdminData; reload: () => void; note: Note }) {
   const [pick, setPick] = useState<string | null>(null);
   const [modal, setModal] = useState<null | "manual" | "move" | "edit">(null);
+  const [confirm, setConfirm] = useState<null | { seat: string; to: "AVAILABLE" | "UNAVAILABLE" }>(null);
+  const [busy, setBusy] = useState(false);
   const titles = useMemo(() => Object.fromEntries(data.bookings.map((b) => [b.seatLabel, `${b.seatLabel}: ${b.passengerName}`])), [data.bookings]);
   const booking = data.bookings.find((b) => b.seatLabel === pick);
-  const isBlocked = pick ? data.config.blockedSeats.includes(pick) : false;
+  const statusOf = (l: string) => data.seatStatuses?.[l] ?? "AVAILABLE";
+  const counts = useMemo(() => {
+    const c = { AVAILABLE: 0, BOOKED: 0, UNAVAILABLE: 0 };
+    for (const v of Object.values(data.seatStatuses ?? {})) c[v]++;
+    return c;
+  }, [data.seatStatuses]);
+  const unavailable = useMemo(() => Object.entries(data.seatStatuses ?? {}).filter(([, v]) => v === "UNAVAILABLE").map(([l]) => l), [data.seatStatuses]);
+  const status = pick ? statusOf(pick) : null;
+
+  async function applyChange() {
+    if (!confirm) return;
+    setBusy(true);
+    const r = await api("/api/admin/seats/availability", "PUT", { seatLabel: confirm.seat, status: confirm.to });
+    setBusy(false);
+    if (r.ok) {
+      note(confirm.to === "UNAVAILABLE" ? `Seat ${confirm.seat} is now unavailable. Passengers can no longer book it.` : `Seat ${confirm.seat} is available again.`);
+    } else {
+      note((r.json.error as string) ?? "Could not change the seat status.", false);
+    }
+    setConfirm(null);
+    reload(); // always refresh so the map reflects the server's truth, also after an error
+  }
+
+  const badge = (st: "AVAILABLE" | "BOOKED" | "UNAVAILABLE") =>
+    st === "AVAILABLE"
+      ? "border-emerald-400/40 bg-emerald-500/15 text-emerald-200"
+      : st === "BOOKED"
+        ? "border-red-400/40 bg-red-500/15 text-red-200"
+        : "border-slate-400/40 bg-slate-500/20 text-slate-200";
+  const label = { AVAILABLE: "Available", BOOKED: "Booked", UNAVAILABLE: "Unavailable" } as const;
+
   return (
     <div className="grid gap-6 md:grid-cols-[auto_1fr]">
-      <div>
+      <div className="min-w-0">
         <SeatMap2D config={data.config} booked={data.bookings.map((b) => b.seatLabel)} genders={Object.fromEntries(data.bookings.map((b) => [b.seatLabel, b.gender]))} selected={pick} onPick={setPick} titles={titles} />
         <Legend className="mt-4 justify-center" />
       </div>
-      <div className="glass h-fit rounded-3xl p-6">
-        {!pick && <p className="text-sm text-slate-400">Select a seat on the map to see who holds it, or to reserve it manually.</p>}
-        {pick && booking && (
-          <>
-            <p className="text-[11px] uppercase tracking-[0.2em] text-slate-400">Seat {pick} · booked</p>
-            <p className="mt-1 font-display text-2xl text-white">{booking.passengerName}</p>
-            <p className="text-sm text-slate-300">
-              {booking.gender === "female" ? "Female" : "Male"} · {booking.code ?? "Manual reservation"}
-            </p>
-            <p className="mt-1 font-mono text-xs text-slate-500">{booking.reference}</p>
-            <div className="mt-4 flex flex-wrap gap-2">
-              <button className="btn btn-ghost btn-sm" onClick={() => setModal("move")}>
-                Change seat
-              </button>
-              <button className="btn btn-ghost btn-sm" onClick={() => setModal("edit")}>
-                Edit
-              </button>
-              <button className="btn btn-danger btn-sm" onClick={() => cancelBooking(booking, reload, note)}>
-                Cancel reservation
-              </button>
+      <div className="min-w-0 space-y-4">
+        <div className="grid grid-cols-3 gap-2 sm:gap-3">
+          {(["AVAILABLE", "BOOKED", "UNAVAILABLE"] as const).map((st) => (
+            <div key={st} className={`rounded-2xl border px-3 py-3 text-center ${badge(st)}`}>
+              <p className="font-display text-2xl leading-none">{counts[st]}</p>
+              <p className="mt-1.5 text-[10px] font-semibold uppercase tracking-[0.14em]">{label[st]}</p>
             </div>
-          </>
-        )}
-        {pick && !booking && (
-          <>
-            <p className="text-[11px] uppercase tracking-[0.2em] text-slate-400">Seat {pick} · {isBlocked ? "unavailable" : "available"}</p>
-            {!isBlocked && (
-              <button className="btn btn-gold mt-4" onClick={() => setModal("manual")}>
+          ))}
+        </div>
+
+        <div className="glass h-fit rounded-3xl p-5 sm:p-6">
+          {!pick && <p className="text-sm text-slate-400">Select a seat on the map to see its status, reserve it manually, or mark it unavailable / available.</p>}
+          {pick && status && (
+            <div className="mb-3 flex flex-wrap items-center gap-2">
+              <p className="font-display text-2xl text-white">Seat {pick}</p>
+              <span className={`rounded-full border px-2.5 py-0.5 text-[11px] font-semibold uppercase tracking-[0.12em] ${badge(status)}`}>{label[status]}</span>
+            </div>
+          )}
+          {pick && booking && (
+            <>
+              <p className="mt-1 font-display text-2xl text-white">{booking.passengerName}</p>
+              <p className="text-sm text-slate-300">
+                {booking.gender === "female" ? "Female" : "Male"} · {booking.code ?? "Manual reservation"}
+              </p>
+              <p className="mt-1 font-mono text-xs text-slate-500">{booking.reference}</p>
+              <p className="mt-3 text-xs text-slate-400">A booked seat cannot be marked unavailable. Cancel or move the booking first.</p>
+              <div className="mt-4 flex flex-wrap gap-2">
+                <button className="btn btn-ghost btn-sm" onClick={() => setModal("move")}>
+                  Change seat
+                </button>
+                <button className="btn btn-ghost btn-sm" onClick={() => setModal("edit")}>
+                  Edit
+                </button>
+                <button className="btn btn-danger btn-sm" onClick={() => cancelBooking(booking, reload, note)}>
+                  Cancel reservation
+                </button>
+              </div>
+            </>
+          )}
+          {pick && !booking && status === "AVAILABLE" && (
+            <div className="flex flex-col gap-2 sm:flex-row">
+              <button className="btn btn-gold" onClick={() => setModal("manual")}>
                 Reserve manually
               </button>
-            )}
-            {isBlocked && <p className="mt-2 text-sm text-slate-400">Unblock this seat in the “Bus layout” tab to allow bookings.</p>}
-          </>
-        )}
+              <button className="btn btn-ghost" onClick={() => setConfirm({ seat: pick, to: "UNAVAILABLE" })}>
+                Mark unavailable
+              </button>
+            </div>
+          )}
+          {pick && !booking && status === "UNAVAILABLE" && (
+            <>
+              <p className="mb-3 text-sm text-slate-400">Passengers cannot select or book this seat.</p>
+              <button className="btn btn-gold" onClick={() => setConfirm({ seat: pick, to: "AVAILABLE" })}>
+                Make available
+              </button>
+            </>
+          )}
+        </div>
+
+        <div className="glass rounded-3xl p-5 sm:p-6">
+          <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-slate-400">Unavailable seats ({unavailable.length})</p>
+          {unavailable.length === 0 ? (
+            <p className="mt-2 text-sm text-slate-500">No seats are blocked.</p>
+          ) : (
+            <div className="mt-3 flex flex-wrap gap-2">
+              {unavailable.map((l) => (
+                <button key={l} className="chip" data-active={pick === l} onClick={() => setPick(l)} aria-label={`Select unavailable seat ${l}`}>
+                  {l}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
       </div>
+
+      {confirm && (
+        <Modal title={confirm.to === "UNAVAILABLE" ? `Mark seat ${confirm.seat} unavailable?` : `Make seat ${confirm.seat} available?`} onClose={() => !busy && setConfirm(null)}>
+          <p className="text-sm text-slate-300">
+            {confirm.to === "UNAVAILABLE"
+              ? "Passengers will no longer be able to select or book this seat. You can restore it at any time."
+              : "Passengers will be able to select and book this seat again."}
+          </p>
+          <div className="mt-5 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+            <button className="btn btn-ghost" disabled={busy} onClick={() => setConfirm(null)}>
+              Cancel
+            </button>
+            <button className="btn btn-gold" disabled={busy} onClick={applyChange}>
+              {busy ? "Saving…" : confirm.to === "UNAVAILABLE" ? "Mark unavailable" : "Make available"}
+            </button>
+          </div>
+        </Modal>
+      )}
       {modal === "manual" && pick && <ManualReserve data={data} seat={pick} onClose={() => setModal(null)} reload={reload} note={note} />}
       {modal === "move" && booking && <ChangeSeat data={data} booking={booking} onClose={() => setModal(null)} reload={reload} note={note} />}
       {modal === "edit" && booking && <EditBooking booking={booking} onClose={() => setModal(null)} reload={reload} note={note} />}

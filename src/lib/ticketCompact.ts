@@ -5,26 +5,23 @@
  * Pure drawing code: it reads ticket data and never touches the database.
  */
 import {
-  ACCOUNTING,
   CONFIRMED_GREEN,
   GOLD,
   GOLD_DEEP,
-  GOLD_DIM,
   GOLD_TXT,
   INK,
-  IVORY,
   MONO,
   MUTED_TXT,
   SANS,
   SERIF,
   busMark,
+  drawTicketHeader,
   fit,
   formatBookedAt,
   formatGender,
   formatPhone,
   formatTravelDate,
   hatch,
-  ticketBusType,
   tracked,
   wrapLines,
 } from "./ticketRender";
@@ -120,18 +117,7 @@ export function drawCompactTicket(canvas: HTMLCanvasElement, t: TicketData, qr: 
   const PAD = 64;
   const RX1 = STUB_X - 48;
   g.textAlign = "left";
-  g.fillStyle = IVORY;
-  g.font = `600 31px ${SERIF}`;
-  tracked(g, "KUAKATA TOUR 2026", PAD, 70, 4);
-  g.fillStyle = GOLD;
-  g.font = `600 15px ${SANS}`;
-  tracked(g, "BOARDING PASS", PAD, 98, 4.5);
-  g.fillStyle = ACCOUNTING;
-  g.font = `600 14px ${SANS}`;
-  tracked(g, "ACCOUNTING DEPARTMENT", RX1, 70, 3, "right");
-  g.fillStyle = GOLD_DIM;
-  g.font = `600 15px ${SANS}`;
-  tracked(g, fit(g, ticketBusType(t.busType).toUpperCase(), 360), RX1, 98, 3.2, "right");
+  drawTicketHeader(g, t, { x0: PAD, x1: RX1, y1: 68, y2: 98, collegeSize: 36, deptSize: 15, tourSize: 27, tourSpacing: 4, subSize: 13 });
 
   /* ---------- route ---------- */
   g.fillStyle = "#8a6d2f";

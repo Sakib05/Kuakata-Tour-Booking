@@ -121,14 +121,16 @@ export function TicketCard({ ticket: t }: { ticket: TicketData }) {
       <div className="relative grid md:grid-cols-[1fr_300px]">
         {/* ------------------------------ main ------------------------------ */}
         <div className="px-6 pb-7 pt-8 sm:px-10 sm:pb-9 sm:pt-10">
-          <header className="tk-head flex flex-wrap items-center justify-between gap-x-6 gap-y-3 text-[#f6f1e4]">
-            <div>
-              <p className="font-display text-[15px] font-semibold tracking-[0.14em] min-[420px]:text-lg min-[420px]:tracking-[0.2em] sm:text-[22px] sm:tracking-[0.24em]">KUAKATA TOUR 2026</p>
-              <p className="mt-1 text-[10px] font-semibold uppercase tracking-[0.3em] text-[#d7b46a]">Boarding pass</p>
+          <header className="tk-head flex flex-wrap items-center justify-between gap-x-8 gap-y-3 text-[#f6f1e4]">
+            <div className="min-w-0">
+              <h2 className="font-display text-[21px] font-semibold leading-tight tracking-[0.02em] min-[420px]:text-2xl sm:text-[30px]">Satkhira Govt. College</h2>
+              <p className="mt-1 text-[11px] font-semibold uppercase tracking-[0.22em] text-[#bcc6da] sm:text-xs sm:tracking-[0.26em]">Accounting Department</p>
             </div>
-            <div className="text-left sm:text-right">
-              <p className="text-[10px] font-semibold uppercase tracking-[0.26em] text-[#bcc6da]">Accounting Department</p>
-              <p className="mt-1 text-[10px] font-semibold uppercase tracking-[0.22em] text-[#9c8450]">{ticketBusType(t.busType)}</p>
+            <div className="ml-auto text-right">
+              <p className="font-display text-[13px] font-semibold tracking-[0.16em] min-[420px]:text-[15px] min-[420px]:tracking-[0.2em] sm:text-lg sm:tracking-[0.24em]">KUAKATA TOUR 2026</p>
+              <p className="mt-1 text-[10px] font-semibold uppercase tracking-[0.22em] text-[#d7b46a]">
+                Boarding pass <span className="text-[#9c8450]">· {ticketBusType(t.busType)}</span>
+              </p>
             </div>
           </header>
 

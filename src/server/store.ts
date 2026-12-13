@@ -110,6 +110,10 @@ async function newReference(x: Exec): Promise<string> {
 
 /** Throws unless the seat exists, is not blocked and has no CONFIRMED booking (ignoring `ignoreId`). */
 async function assertSeatBookable(x: Exec, config: BusConfig, label: string, ignoreId?: number) {
+  // Share-lock the config row for the rest of the transaction: an admin changing a seat's availability takes the
+  // matching FOR UPDATE lock, so "mark unavailable" and "book this seat" can never interleave and both succeed.
+  await x.execute(sql`select 1 from bus_config where id = 1 for share`);
+  config = await getConfig(x);
   const seat = buildLayout(config).seats.find((s) => s.label === label);
   if (!seat) throw new ApiError(400, "invalid_seat", "That seat does not exist on this bus.");
   if (config.blockedSeats.includes(label))
@@ -285,6 +289,7 @@ export async function adminData() {
     .where(eq(bookings.bookingStatus, "CANCELLED"));
   return {
     config: pub.config,
+    seatStatuses: seatStatusMap(pub.config, pub.bookedSeats),
     stats: { ...pub.stats, cancelled: n },
     bookings: rows.map((b) => ({
       ...b,
@@ -338,6 +343,60 @@ export async function saveConfig(next: BusConfig) {
       .set({ config: { ...next, blockedSeats: blocked }, updatedAt: new Date() })
       .where(eq(busConfig.id, 1));
     return { remapped: changes.length };
+  });
+}
+
+/* --------------------------- seat availability --------------------------- */
+
+export type SeatStatus = "AVAILABLE" | "BOOKED" | "UNAVAILABLE";
+
+/** Status of every seat, derived from live data (bus layout, `bus_config.blockedSeats`, CONFIRMED bookings). */
+export function seatStatusMap(config: BusConfig, bookedLabels: Iterable<string>): Record<string, SeatStatus> {
+  const booked = new Set(bookedLabels);
+  const blocked = new Set(config.blockedSeats);
+  const out: Record<string, SeatStatus> = {};
+  for (const seat of buildLayout(config).seats)
+    out[seat.label] = booked.has(seat.label) ? "BOOKED" : blocked.has(seat.label) ? "UNAVAILABLE" : "AVAILABLE";
+  return out;
+}
+
+/**
+ * Admin: mark one seat UNAVAILABLE (persisted in `bus_config.blockedSeats`, the field the whole app already reads) or
+ * AVAILABLE again. Runs in one transaction holding the config row lock, so it serialises with bookings and layout
+ * saves. A BOOKED seat is never touched. The change is idempotent and the stored list never contains duplicates.
+ */
+export async function setSeatAvailability(label: string, status: "AVAILABLE" | "UNAVAILABLE") {
+  return db.transaction(async (tx) => {
+    await getConfig(tx);
+    await tx.execute(sql`select 1 from bus_config where id = 1 for update`);
+    const config = await getConfig(tx);
+    if (!buildLayout(config).seats.some((s) => s.label === label))
+      throw new ApiError(400, "invalid_seat", "That seat does not exist on this bus.");
+    const hit = await tx
+      .select({ id: bookings.id })
+      .from(bookings)
+      .where(and(eq(bookings.seatLabel, label), confirmed()))
+      .limit(1);
+    if (hit.length)
+      throw new ApiError(
+        409,
+        "seat_booked",
+        `Seat ${label} is booked. Cancel or move the booking first; a booked seat cannot be marked ${status === "UNAVAILABLE" ? "unavailable" : "available"}.`,
+      );
+    const current = new Set(config.blockedSeats);
+    const wasBlocked = current.has(label);
+    if (status === "UNAVAILABLE") current.add(label);
+    else current.delete(label);
+    const changed = wasBlocked !== current.has(label);
+    if (changed) {
+      const valid = new Set(buildLayout(config).seats.map((s) => s.label));
+      const blockedSeats = [...current].filter((l) => valid.has(l)).sort();
+      await tx
+        .update(busConfig)
+        .set({ config: { ...config, blockedSeats }, updatedAt: new Date() })
+        .where(eq(busConfig.id, 1));
+    }
+    return { changed, seat: label, status };
   });
 }
 

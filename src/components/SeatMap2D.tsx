@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowUp, Mars, Venus } from "lucide-react";
+import { ArrowUp, Ban, Mars, Venus } from "lucide-react";
 
 import { useMemo } from "react";
 import { buildLayout, rowLetter, STATUS_COLORS, type BusConfig, type Gender, type SeatDef, type SeatVisual } from "@/lib/layout";
@@ -60,6 +60,11 @@ export function SeatMap2D({
         {v === "booked" && genders?.[s.label] && (
           <span className="absolute -right-1 -top-1 grid h-4 w-4 place-items-center rounded-full bg-white text-[10px] font-black leading-none text-[#b32d2d] shadow">
             {genders[s.label] === "female" ? <Venus className="h-3 w-3" aria-hidden /> : <Mars className="h-3 w-3" aria-hidden />}
+          </span>
+        )}
+        {v === "blocked" && (
+          <span className="pointer-events-none absolute inset-0 grid place-items-center rounded-t-xl rounded-b-md bg-black/35">
+            <Ban className="h-5 w-5 text-white/80" aria-hidden />
           </span>
         )}
         <span className="absolute inset-x-1 bottom-0.5 h-0.5 rounded bg-black/25" />
