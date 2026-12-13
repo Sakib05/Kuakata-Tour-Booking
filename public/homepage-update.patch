@@ -1,0 +1,266 @@
+From c5da9fff5f36a4f1dddcde56b95d3204104459dc Mon Sep 17 00:00:00 2001
+From: Homepage Update <noreply@example.com>
+Date: Sun, 13 Dec 2026 03:50:53 +0000
+Subject: [PATCH] Minimal homepage: centered Ticket ID search + top-right
+ Booking button over the 3D scene
+
+---
+ CHANGES_V11.md                   | 11 ++++
+ src/components/LandingClient.tsx | 38 ++++++------
+ src/components/TicketLookup.tsx  | 99 +++++++++++++++-----------------
+ tests/e2e/v9-ticket-flow.mjs     | 15 ++---
+ 4 files changed, 85 insertions(+), 78 deletions(-)
+ create mode 100644 CHANGES_V11.md
+
+diff --git a/CHANGES_V11.md b/CHANGES_V11.md
+new file mode 100644
+index 0000000..6f9e733
+--- /dev/null
++++ b/CHANGES_V11.md
+@@ -0,0 +1,11 @@
++# V11 — minimal homepage
++
++Homepage UI only. The 3D road scene (HeroCanvas), traffic, audio, simulation persistence, booking flow, ticket design,
++API routes, database schema and admin panel are untouched.
++
++- `src/components/LandingClient.tsx`: removed the brand header and footer; added a Booking button (top-right, links to the
++  existing `/book` route); the hero section is now exactly one viewport tall; background gradient lightened so the 3D scene stays visible.
++- `src/components/TicketLookup.tsx`: removed the banner card (eyebrow, heading, paragraph, "Reserve a seat" link). The
++  centre is now a single pill-shaped Ticket ID input with the search icon button on its right. Same validation, same
++  `fetchTicket` API call, same ticket overlay and downloads; Enter submits; duplicate submissions are blocked.
++- `tests/e2e/v9-ticket-flow.mjs`: selectors updated for the new markup.
+diff --git a/src/components/LandingClient.tsx b/src/components/LandingClient.tsx
+index 9892cb8..6ddcaeb 100644
+--- a/src/components/LandingClient.tsx
++++ b/src/components/LandingClient.tsx
+@@ -1,6 +1,7 @@
+ "use client";
+ 
+-import { dynamic } from "@/lib/nav";
++import { Ticket } from "lucide-react";
++import { dynamic, Link } from "@/lib/nav";
+ import { useEffect, useState } from "react";
+ import { DEFAULT_CONFIG, type Gender } from "@/lib/layout";
+ import type { SeatsPayload } from "@/lib/types";
+@@ -65,9 +66,9 @@ export function LandingClient({ initial }: { initial: SeatsPayload | null }) {
+   const config = data?.config ?? DEFAULT_CONFIG;
+ 
+   return (
+-    <main className="relative overflow-x-clip bg-ink">
+-      {/* ------------------------------ HERO + TICKET RETRIEVAL ------------------------------ */}
+-      <section className="relative isolate flex min-h-[100dvh] flex-col">
++    <main className="relative overflow-hidden bg-ink">
++      {/* 3D road scene (background) + ticket search (centre) + Booking button (top-right) */}
++      <section className="relative isolate flex h-[100dvh] flex-col">
+         <div className="absolute inset-0 -z-10">
+           {webgl ? (
+             <>
+@@ -85,30 +86,29 @@ export function LandingClient({ initial }: { initial: SeatsPayload | null }) {
+           ) : (
+             <FallbackBus />
+           )}
+-          <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-ink/75 via-ink/35 to-ink/90" />
++          <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-ink/45 via-ink/10 to-ink/55" />
+         </div>
+ 
+-        <header className="pointer-events-none flex items-center px-5 pt-5 sm:px-10 sm:pt-7">
+-          <div className="pointer-events-auto flex items-center gap-3">
+-            <span className="grid h-9 w-9 place-items-center rounded-xl border border-gold/50 bg-gold/10 font-display text-lg text-gold">K</span>
+-            <div className="leading-tight">
+-              <p className="font-display text-sm tracking-[0.2em] text-white">KUAKATA TOUR 2026</p>
+-              <p className="text-[10px] uppercase tracking-[0.28em] text-slate-300">Accounting Department</p>
+-            </div>
+-          </div>
++        <header className="pointer-events-none absolute inset-x-0 top-0 z-10 flex justify-end px-4 pt-4 sm:px-8 sm:pt-6">
++          <Link
++            href="/book"
++            onMouseEnter={prefetchBooking}
++            onFocus={prefetchBooking}
++            onTouchStart={prefetchBooking}
++            className="pointer-events-auto inline-flex h-11 items-center gap-2 rounded-full border border-gold/60 bg-ink/65 px-5 text-sm font-semibold tracking-wide text-gold-soft backdrop-blur-md transition-colors hover:bg-gold hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold"
++          >
++            <Ticket className="h-4 w-4" aria-hidden />
++            Booking
++          </Link>
+         </header>
+ 
+-        <div className="pointer-events-none flex flex-1 flex-col items-center justify-center px-4 pb-10 pt-8 sm:px-8">
+-          <div className="rise w-full max-w-5xl text-center">
++        <div className="pointer-events-none flex flex-1 flex-col items-center justify-center px-4 py-20 sm:px-8">
++          <div className="rise w-full max-w-2xl text-center">
+             <TicketLookup onWarm={prefetchBooking} />
+           </div>
+         </div>
+       </section>
+ 
+-      {/* ----------------------------- FOOTER ----------------------------- */}
+-      <footer className="mx-auto flex max-w-3xl flex-col items-center gap-4 px-5 pb-8 pt-6 sm:px-10">
+-        <p className="text-center text-xs text-slate-500">Kuakata Tour 2026 · Accounting Department · Private educational trip</p>
+-      </footer>
+     </main>
+   );
+ }
+diff --git a/src/components/TicketLookup.tsx b/src/components/TicketLookup.tsx
+index eb7ab51..aad1374 100644
+--- a/src/components/TicketLookup.tsx
++++ b/src/components/TicketLookup.tsx
+@@ -2,8 +2,7 @@
+ 
+ import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+ import { createPortal } from "react-dom";
+-import { AlertCircle, ArrowRight, Loader2, Search, X } from "lucide-react";
+-import { Link } from "@/lib/nav";
++import { AlertCircle, Loader2, Search, X } from "lucide-react";
+ import { fetchTicket } from "@/lib/ticketApi";
+ import { normalizeTicketId, TICKET_ID_EXAMPLE } from "@/lib/ticketId";
+ import type { TicketData } from "@/lib/types";
+@@ -58,57 +57,53 @@ export function TicketLookup({ onWarm }: { onWarm?: () => void }) {
+ 
+   return (
+     <div className="pointer-events-auto mx-auto w-full max-w-xl">
+-      <div className="rounded-[28px] border border-gold/30 bg-ink/70 p-6 text-left shadow-[0_30px_80px_-30px_rgba(0,0,0,0.9)] backdrop-blur-xl sm:p-9">
+-        <div className="mb-6 text-center">
+-          <p className="mb-3 text-[11px] font-semibold uppercase tracking-[0.3em] text-gold">Kuakata Tour 2026</p>
+-          <h1 className="font-display text-[1.9rem] font-medium leading-tight tracking-tight text-white sm:text-[2.5rem]">Retrieve Your Ticket</h1>
+-          <p className="mx-auto mt-3 max-w-sm text-sm leading-relaxed text-slate-300">View or download your booked ticket again with the Ticket ID shown on your confirmation.</p>
++      <form onSubmit={submit} noValidate role="search" aria-label="Retrieve your ticket">
++        <label htmlFor={uid} className="sr-only">
++          Ticket ID
++        </label>
++        {/* One unified component: the input and the search icon button share a single rounded surface. */}
++        <div
++          className={`flex h-14 items-center rounded-full border bg-ink/85 pl-5 pr-1.5 shadow-lg shadow-black/30 backdrop-blur-md transition-colors focus-within:border-gold/70 sm:h-16 sm:pl-7 ${
++            error ? "border-red-400/60" : "border-white/30"
++          }`}
++        >
++          <input
++            id={uid}
++            value={value}
++            onChange={(e) => {
++              setValue(e.target.value);
++              if (error) setError(null);
++            }}
++            onFocus={onWarm}
++            placeholder="Ticket ID"
++            autoComplete="off"
++            autoCapitalize="characters"
++            autoCorrect="off"
++            spellCheck={false}
++            maxLength={24}
++            inputMode="text"
++            enterKeyHint="search"
++            aria-invalid={error ? true : undefined}
++            aria-describedby={error ? `${uid}-err` : undefined}
++            className="h-full min-w-0 flex-1 bg-transparent font-mono text-base uppercase tracking-[0.14em] text-white outline-none placeholder:font-sans placeholder:normal-case placeholder:tracking-normal placeholder:text-slate-300 sm:text-lg"
++          />
++          <button
++            type="submit"
++            disabled={busy}
++            aria-label="Search ticket"
++            title="Search ticket"
++            className="grid h-11 w-11 shrink-0 place-items-center rounded-full text-gold transition-colors hover:bg-white/10 hover:text-gold-soft focus-visible:outline focus-visible:outline-2 focus-visible:outline-gold disabled:cursor-not-allowed disabled:opacity-60 sm:h-12 sm:w-12"
++          >
++            {busy ? <Loader2 className="h-5 w-5 animate-spin" aria-hidden /> : <Search className="h-5 w-5" aria-hidden />}
++          </button>
+         </div>
+-
+-        <form onSubmit={submit} noValidate aria-label="Retrieve your ticket">
+-          <label htmlFor={uid} className="sr-only">
+-            Ticket ID
+-          </label>
+-          <div className="flex flex-col gap-3 sm:flex-row">
+-            <input
+-              id={uid}
+-              value={value}
+-              onChange={(e) => {
+-                setValue(e.target.value);
+-                if (error) setError(null);
+-              }}
+-              onFocus={onWarm}
+-              placeholder="Enter your Ticket ID"
+-              autoComplete="off"
+-              autoCapitalize="characters"
+-              autoCorrect="off"
+-              spellCheck={false}
+-              maxLength={24}
+-              inputMode="text"
+-              aria-invalid={error ? true : undefined}
+-              aria-describedby={error ? `${uid}-err` : undefined}
+-              className="field !h-14 min-w-0 flex-1 !rounded-2xl text-center font-mono text-lg uppercase tracking-[0.18em] placeholder:font-sans placeholder:text-base placeholder:normal-case placeholder:tracking-normal sm:text-left"
+-            />
+-            <button type="submit" disabled={busy} className="btn btn-gold !h-14 !rounded-2xl px-7 text-base">
+-              {busy ? <Loader2 className="h-5 w-5 animate-spin" aria-hidden /> : <Search className="h-5 w-5" aria-hidden />}
+-              Find Ticket
+-            </button>
+-          </div>
+-          {error && (
+-            <p id={`${uid}-err`} role="alert" className="mt-3 flex items-start gap-2 rounded-xl border border-red-400/35 bg-red-500/10 px-3.5 py-3 text-sm text-red-200">
+-              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
+-              {error}
+-            </p>
+-          )}
+-        </form>
+-
+-        <p className="mt-6 border-t border-white/10 pt-5 text-center text-sm text-slate-400">
+-          No ticket yet?{" "}
+-          <Link href="/book" className="inline-flex items-center gap-1 font-semibold text-gold hover:text-gold-soft" onMouseEnter={onWarm} onFocus={onWarm}>
+-            Reserve a seat <ArrowRight className="h-3.5 w-3.5" aria-hidden />
+-          </Link>
+-        </p>
+-      </div>
++        {error && (
++          <p id={`${uid}-err`} role="alert" className="mt-3 flex items-start gap-2 rounded-xl border border-red-400/35 bg-ink/80 px-3.5 py-3 text-left text-sm text-red-200 backdrop-blur-md">
++            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
++            {error}
++          </p>
++        )}
++      </form>
+ 
+       {ticket &&
+         createPortal(
+diff --git a/tests/e2e/v9-ticket-flow.mjs b/tests/e2e/v9-ticket-flow.mjs
+index 515696f..7f5c3ae 100644
+--- a/tests/e2e/v9-ticket-flow.mjs
++++ b/tests/e2e/v9-ticket-flow.mjs
+@@ -27,30 +27,31 @@ async function home(name, vp) {
+   const errors = [];
+   page.on("pageerror", (e) => errors.push(String(e)));
+   await page.goto(BASE + "/");
+-  const input = page.getByPlaceholder("Enter your Ticket ID");
++  const input = page.getByPlaceholder("Ticket ID");
+   await input.waitFor({ timeout: 60000 });
+   const txt = (await page.locator("body").innerText()).toLowerCase();
+-  check(`${name}: heading Retrieve Your Ticket`, txt.includes("retrieve your ticket"));
+-  check(`${name}: Find Ticket button`, await page.getByRole("button", { name: "Find Ticket" }).isVisible());
++  check(`${name}: no banner heading / marketing copy`, (await page.locator("h1, h2").count()) === 0 && !txt.includes("retrieve your ticket"));
++  check(`${name}: Booking button`, await page.getByRole("link", { name: "Booking" }).isVisible());
++  check(`${name}: search icon button`, await page.getByRole("button", { name: "Search ticket" }).isVisible());
+   check(`${name}: no trip search controls`, (await page.locator("select, input[type=date]").count()) === 0 && !/search tickets|available trips|travel date\b.*select/.test(txt));
+   await page.waitForTimeout(1500);
+   await page.screenshot({ path: `${OUT}/${name}-home.png`, timeout: 120000 });
+ 
+   // empty + malformed + unknown
+-  await page.getByRole("button", { name: "Find Ticket" }).click();
++  await page.getByRole("button", { name: "Search ticket" }).click();
+   check(`${name}: empty input message`, await page.getByRole("alert").filter({ hasText: /enter your ticket id/i }).isVisible());
+   await input.fill("12345");
+-  await page.getByRole("button", { name: "Find Ticket" }).click();
++  await page.getByRole("button", { name: "Search ticket" }).click();
+   check(`${name}: malformed id message`, await page.getByRole("alert").filter({ hasText: /valid ticket id/i }).isVisible());
+   await input.fill("KT26-ZZZZZZ");
+-  await page.getByRole("button", { name: "Find Ticket" }).click();
++  await page.getByRole("button", { name: "Search ticket" }).click();
+   await page.getByRole("alert").filter({ hasText: /could not find a ticket/i }).waitFor({ timeout: 10000 });
+   check(`${name}: unknown id message`, true);
+   await page.screenshot({ path: `${OUT}/${name}-home-error.png`, timeout: 120000 });
+ 
+   // real ticket (typed in lower case without prefix to exercise normalisation)
+   await input.fill(TICKET.slice(5).toLowerCase());
+-  await page.getByRole("button", { name: "Find Ticket" }).click();
++  await page.getByRole("button", { name: "Search ticket" }).click();
+   const card = page.locator(".ticket-card");
+   await card.waitFor({ timeout: 10000 });
+   const t = await card.innerText();
+-- 
+2.39.5
+

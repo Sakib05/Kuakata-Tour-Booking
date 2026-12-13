@@ -2,8 +2,7 @@
 
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { createPortal } from "react-dom";
-import { AlertCircle, ArrowRight, Loader2, Search, X } from "lucide-react";
-import { Link } from "@/lib/nav";
+import { AlertCircle, Loader2, Search, X } from "lucide-react";
 import { fetchTicket } from "@/lib/ticketApi";
 import { normalizeTicketId, TICKET_ID_EXAMPLE } from "@/lib/ticketId";
 import type { TicketData } from "@/lib/types";
@@ -58,57 +57,53 @@ export function TicketLookup({ onWarm }: { onWarm?: () => void }) {
 
   return (
     <div className="pointer-events-auto mx-auto w-full max-w-xl">
-      <div className="rounded-[28px] border border-gold/30 bg-ink/70 p-6 text-left shadow-[0_30px_80px_-30px_rgba(0,0,0,0.9)] backdrop-blur-xl sm:p-9">
-        <div className="mb-6 text-center">
-          <p className="mb-3 text-[11px] font-semibold uppercase tracking-[0.3em] text-gold">Kuakata Tour 2026</p>
-          <h1 className="font-display text-[1.9rem] font-medium leading-tight tracking-tight text-white sm:text-[2.5rem]">Retrieve Your Ticket</h1>
-          <p className="mx-auto mt-3 max-w-sm text-sm leading-relaxed text-slate-300">View or download your booked ticket again with the Ticket ID shown on your confirmation.</p>
+      <form onSubmit={submit} noValidate role="search" aria-label="Retrieve your ticket">
+        <label htmlFor={uid} className="sr-only">
+          Ticket ID
+        </label>
+        {/* One unified component: the input and the search icon button share a single rounded surface. */}
+        <div
+          className={`flex h-14 items-center rounded-full border bg-ink/85 pl-5 pr-1.5 shadow-lg shadow-black/30 backdrop-blur-md transition-colors focus-within:border-gold/70 sm:h-16 sm:pl-7 ${
+            error ? "border-red-400/60" : "border-white/30"
+          }`}
+        >
+          <input
+            id={uid}
+            value={value}
+            onChange={(e) => {
+              setValue(e.target.value);
+              if (error) setError(null);
+            }}
+            onFocus={onWarm}
+            placeholder="Ticket ID"
+            autoComplete="off"
+            autoCapitalize="characters"
+            autoCorrect="off"
+            spellCheck={false}
+            maxLength={24}
+            inputMode="text"
+            enterKeyHint="search"
+            aria-invalid={error ? true : undefined}
+            aria-describedby={error ? `${uid}-err` : undefined}
+            className="h-full min-w-0 flex-1 bg-transparent font-mono text-base uppercase tracking-[0.14em] text-white outline-none placeholder:font-sans placeholder:normal-case placeholder:tracking-normal placeholder:text-slate-300 sm:text-lg"
+          />
+          <button
+            type="submit"
+            disabled={busy}
+            aria-label="Search ticket"
+            title="Search ticket"
+            className="grid h-11 w-11 shrink-0 place-items-center rounded-full text-gold transition-colors hover:bg-white/10 hover:text-gold-soft focus-visible:outline focus-visible:outline-2 focus-visible:outline-gold disabled:cursor-not-allowed disabled:opacity-60 sm:h-12 sm:w-12"
+          >
+            {busy ? <Loader2 className="h-5 w-5 animate-spin" aria-hidden /> : <Search className="h-5 w-5" aria-hidden />}
+          </button>
         </div>
-
-        <form onSubmit={submit} noValidate aria-label="Retrieve your ticket">
-          <label htmlFor={uid} className="sr-only">
-            Ticket ID
-          </label>
-          <div className="flex flex-col gap-3 sm:flex-row">
-            <input
-              id={uid}
-              value={value}
-              onChange={(e) => {
-                setValue(e.target.value);
-                if (error) setError(null);
-              }}
-              onFocus={onWarm}
-              placeholder="Enter your Ticket ID"
-              autoComplete="off"
-              autoCapitalize="characters"
-              autoCorrect="off"
-              spellCheck={false}
-              maxLength={24}
-              inputMode="text"
-              aria-invalid={error ? true : undefined}
-              aria-describedby={error ? `${uid}-err` : undefined}
-              className="field !h-14 min-w-0 flex-1 !rounded-2xl text-center font-mono text-lg uppercase tracking-[0.18em] placeholder:font-sans placeholder:text-base placeholder:normal-case placeholder:tracking-normal sm:text-left"
-            />
-            <button type="submit" disabled={busy} className="btn btn-gold !h-14 !rounded-2xl px-7 text-base">
-              {busy ? <Loader2 className="h-5 w-5 animate-spin" aria-hidden /> : <Search className="h-5 w-5" aria-hidden />}
-              Find Ticket
-            </button>
-          </div>
-          {error && (
-            <p id={`${uid}-err`} role="alert" className="mt-3 flex items-start gap-2 rounded-xl border border-red-400/35 bg-red-500/10 px-3.5 py-3 text-sm text-red-200">
-              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
-              {error}
-            </p>
-          )}
-        </form>
-
-        <p className="mt-6 border-t border-white/10 pt-5 text-center text-sm text-slate-400">
-          No ticket yet?{" "}
-          <Link href="/book" className="inline-flex items-center gap-1 font-semibold text-gold hover:text-gold-soft" onMouseEnter={onWarm} onFocus={onWarm}>
-            Reserve a seat <ArrowRight className="h-3.5 w-3.5" aria-hidden />
-          </Link>
-        </p>
-      </div>
+        {error && (
+          <p id={`${uid}-err`} role="alert" className="mt-3 flex items-start gap-2 rounded-xl border border-red-400/35 bg-ink/80 px-3.5 py-3 text-left text-sm text-red-200 backdrop-blur-md">
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
+            {error}
+          </p>
+        )}
+      </form>
 
       {ticket &&
         createPortal(

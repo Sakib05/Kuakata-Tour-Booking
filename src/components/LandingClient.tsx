@@ -1,6 +1,7 @@
 "use client";
 
-import { dynamic } from "@/lib/nav";
+import { Ticket } from "lucide-react";
+import { dynamic, Link } from "@/lib/nav";
 import { useEffect, useState } from "react";
 import { DEFAULT_CONFIG, type Gender } from "@/lib/layout";
 import type { SeatsPayload } from "@/lib/types";
@@ -65,9 +66,9 @@ export function LandingClient({ initial }: { initial: SeatsPayload | null }) {
   const config = data?.config ?? DEFAULT_CONFIG;
 
   return (
-    <main className="relative overflow-x-clip bg-ink">
-      {/* ------------------------------ HERO + TICKET RETRIEVAL ------------------------------ */}
-      <section className="relative isolate flex min-h-[100dvh] flex-col">
+    <main className="relative overflow-hidden bg-ink">
+      {/* 3D road scene (background) + ticket search (centre) + Booking button (top-right) */}
+      <section className="relative isolate flex h-[100dvh] flex-col">
         <div className="absolute inset-0 -z-10">
           {webgl ? (
             <>
@@ -85,30 +86,29 @@ export function LandingClient({ initial }: { initial: SeatsPayload | null }) {
           ) : (
             <FallbackBus />
           )}
-          <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-ink/75 via-ink/35 to-ink/90" />
+          <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-ink/45 via-ink/10 to-ink/55" />
         </div>
 
-        <header className="pointer-events-none flex items-center px-5 pt-5 sm:px-10 sm:pt-7">
-          <div className="pointer-events-auto flex items-center gap-3">
-            <span className="grid h-9 w-9 place-items-center rounded-xl border border-gold/50 bg-gold/10 font-display text-lg text-gold">K</span>
-            <div className="leading-tight">
-              <p className="font-display text-sm tracking-[0.2em] text-white">KUAKATA TOUR 2026</p>
-              <p className="text-[10px] uppercase tracking-[0.28em] text-slate-300">Accounting Department</p>
-            </div>
-          </div>
+        <header className="pointer-events-none absolute inset-x-0 top-0 z-10 flex justify-end px-4 pt-4 sm:px-8 sm:pt-6">
+          <Link
+            href="/book"
+            onMouseEnter={prefetchBooking}
+            onFocus={prefetchBooking}
+            onTouchStart={prefetchBooking}
+            className="pointer-events-auto inline-flex h-11 items-center gap-2 rounded-full border border-gold/60 bg-ink/65 px-5 text-sm font-semibold tracking-wide text-gold-soft backdrop-blur-md transition-colors hover:bg-gold hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold"
+          >
+            <Ticket className="h-4 w-4" aria-hidden />
+            Booking
+          </Link>
         </header>
 
-        <div className="pointer-events-none flex flex-1 flex-col items-center justify-center px-4 pb-10 pt-8 sm:px-8">
-          <div className="rise w-full max-w-5xl text-center">
+        <div className="pointer-events-none flex flex-1 flex-col items-center justify-center px-4 py-20 sm:px-8">
+          <div className="rise w-full max-w-2xl text-center">
             <TicketLookup onWarm={prefetchBooking} />
           </div>
         </div>
       </section>
 
-      {/* ----------------------------- FOOTER ----------------------------- */}
-      <footer className="mx-auto flex max-w-3xl flex-col items-center gap-4 px-5 pb-8 pt-6 sm:px-10">
-        <p className="text-center text-xs text-slate-500">Kuakata Tour 2026 · Accounting Department · Private educational trip</p>
-      </footer>
     </main>
   );
 }

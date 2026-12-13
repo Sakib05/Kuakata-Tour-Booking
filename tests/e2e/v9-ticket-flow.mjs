@@ -27,30 +27,31 @@ async function home(name, vp) {
   const errors = [];
   page.on("pageerror", (e) => errors.push(String(e)));
   await page.goto(BASE + "/");
-  const input = page.getByPlaceholder("Enter your Ticket ID");
+  const input = page.getByPlaceholder("Ticket ID");
   await input.waitFor({ timeout: 60000 });
   const txt = (await page.locator("body").innerText()).toLowerCase();
-  check(`${name}: heading Retrieve Your Ticket`, txt.includes("retrieve your ticket"));
-  check(`${name}: Find Ticket button`, await page.getByRole("button", { name: "Find Ticket" }).isVisible());
+  check(`${name}: no banner heading / marketing copy`, (await page.locator("h1, h2").count()) === 0 && !txt.includes("retrieve your ticket"));
+  check(`${name}: Booking button`, await page.getByRole("link", { name: "Booking" }).isVisible());
+  check(`${name}: search icon button`, await page.getByRole("button", { name: "Search ticket" }).isVisible());
   check(`${name}: no trip search controls`, (await page.locator("select, input[type=date]").count()) === 0 && !/search tickets|available trips|travel date\b.*select/.test(txt));
   await page.waitForTimeout(1500);
   await page.screenshot({ path: `${OUT}/${name}-home.png`, timeout: 120000 });
 
   // empty + malformed + unknown
-  await page.getByRole("button", { name: "Find Ticket" }).click();
+  await page.getByRole("button", { name: "Search ticket" }).click();
   check(`${name}: empty input message`, await page.getByRole("alert").filter({ hasText: /enter your ticket id/i }).isVisible());
   await input.fill("12345");
-  await page.getByRole("button", { name: "Find Ticket" }).click();
+  await page.getByRole("button", { name: "Search ticket" }).click();
   check(`${name}: malformed id message`, await page.getByRole("alert").filter({ hasText: /valid ticket id/i }).isVisible());
   await input.fill("KT26-ZZZZZZ");
-  await page.getByRole("button", { name: "Find Ticket" }).click();
+  await page.getByRole("button", { name: "Search ticket" }).click();
   await page.getByRole("alert").filter({ hasText: /could not find a ticket/i }).waitFor({ timeout: 10000 });
   check(`${name}: unknown id message`, true);
   await page.screenshot({ path: `${OUT}/${name}-home-error.png`, timeout: 120000 });
 
   // real ticket (typed in lower case without prefix to exercise normalisation)
   await input.fill(TICKET.slice(5).toLowerCase());
-  await page.getByRole("button", { name: "Find Ticket" }).click();
+  await page.getByRole("button", { name: "Search ticket" }).click();
   const card = page.locator(".ticket-card");
   await card.waitFor({ timeout: 10000 });
   const t = await card.innerText();
